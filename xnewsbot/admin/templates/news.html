@@ -105,6 +105,7 @@
         <span class="genre-count">{{ sec.main|length + sec.others|length }}本</span>
       </header>
 
+      {% if sec.main %}
       {% set lead = sec.main[0] %}
       <article class="story lead" id="n-{{ lead.id }}">
         <h3 class="story-title">{{ lead.title }}</h3>
@@ -125,9 +126,10 @@
         {% endfor %}
       </div>
       {% endif %}
+      {% endif %}
 
       {% if sec.others %}
-      <h3 class="others-h">ほかのニュース</h3>
+      {% if sec.main %}<h3 class="others-h">ほかのニュース</h3>{% endif %}
       <ul class="briefs">
         {% for item in sec.others %}
         <li class="brief" id="n-{{ item.id }}">

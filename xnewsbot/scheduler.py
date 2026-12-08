@@ -23,7 +23,7 @@ from . import digest
 from . import line_client as lc
 from .config import Settings, get_settings
 from .db import get_session
-from .genres import display_genres
+from .genres import display_genres, resolve_enabled_genres
 from .models import SLOTS, Subscriber
 
 # 「今すぐ配信」で起動するリアルタイム配信スクリプト(収集→Claudeキュレーション→送信)
@@ -53,7 +53,7 @@ def missing_for_delivery(session: Session, sub: Subscriber, local_date, slot: st
 
 def is_due(sub: Subscriber, now_local: datetime, slot: str) -> bool:
     """now_local(購読者tz)時点で当該スロットを配信すべきか(有効・時刻到来・当日未配信)。"""
-    if not sub.is_onboarded or not sub.enabled_genres:
+    if not sub.is_onboarded or not resolve_enabled_genres(sub.enabled_genres):
         return False
     if not sub.slot_enabled(slot):
         return False
@@ -167,7 +167,7 @@ def run_now(line_user_id: str, settings: Settings | None = None) -> None:
             sub = session.exec(
                 select(Subscriber).where(Subscriber.line_user_id == line_user_id)
             ).first()
-            if not sub or not sub.enabled_genres:
+            if not sub or not resolve_enabled_genres(sub.enabled_genres):
                 messenger.push(line_user_id, [lc.text_spec("先にジャンルを設定してください。")])
                 return
             now_local = _now_in(sub.tz)

@@ -176,30 +176,23 @@ def test_hf_orgs_cover_requested_list():
     assert {"Qwen", "SakanaAI", "CohereLabs", "llm-jp", "black-forest-labs"} <= set(trends.HF_ORGS)
 
 
-# --- genres.toml(AI ジャンル) ---
+# --- genres.toml(AI ジャンル: A2 実用AI への精選) ---
 
 def test_ai_genre_new_model_sources_normalized():
     ai = genres.GENRES["AI"]
-    assert genres.trend_sources("AI") == ["openrouter_models", "hf_models"]
-    assert all(n in trends.SOURCES for n in genres.trend_sources("AI"))
-    assert genres.news_max("AI") == 100
-    xq = genres.x_queries("AI")
-    assert len(xq) == 2
-    for q in xq:
-        assert q["max"] == 20 and q["min_faves"] is None            # いいね下限なし
-        assert len(q["query"]) <= 450
-        assert "-filter:replies" in q["query"] and "-filter:retweets" in q["query"]
-    assert "from:MicrosoftAI" in xq[0]["query"] and "from:ArtificialAnlys" in xq[1]["query"]
-    handles = [h for q in xq for h in __import__("re").findall(r"from:(\w+)", q["query"])]
-    assert len(handles) == len({h.lower() for h in handles}) == 29
-    # 既存の公式アカウントには足していない(大手に枠を奪われるため別クエリ。X のハンドルは大小文字を区別しない)
-    assert not {h.lower() for h in handles} & {a.lower() for a in ai["accounts"]}
+    assert ai["label"] == "実用AI"
+    # 無名モデル登録一覧・マイナー組織監視は A2 で外した(trends.py のコード自体は残す)
+    assert genres.trend_sources("AI") == []
+    assert genres.x_queries("AI") == []
+    assert genres.news_max("AI") == 40
+    assert genres.min_faves("AI") == 200 and genres.min_faves_en("AI") == 500
     urls = [f["url"] for f in genres.feeds("AI")]
-    assert len(urls) == len(set(urls)) == 29
+    assert len(urls) == len(set(urls)) == 14
     flt = {f["name"] for f in genres.feeds("AI") if f["filter"]}
-    assert {"Microsoft Research", "Microsoft Foundry", "AWS ML", "NVIDIA Dev", "Pandaily"} <= flt
-    assert "Mistral" not in flt and "量子位" not in flt
-    assert "r/LocalLLaMA" in flt          # 総合の人気投稿なので AI の語を含むものだけ
+    assert {"NVIDIA", "AWS ML"} <= flt
+    # カタログ・リーク・研究ノイズ源は外されていること
+    for removed in ("qbitai.com", "testingcatalog.com", "marktechpost.com", "huggingface.co", "reddit.com"):
+        assert not any(removed in u for u in urls)
 
 
 def test_merge_news_pinned_sources_go_first_in_full():

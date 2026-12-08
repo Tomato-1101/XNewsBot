@@ -1,9 +1,9 @@
 // LINE イベントの処理。xnewsbot/api/line_webhook.py(_normalize)と xnewsbot/onboarding.py(handle_event)の移植。
 // Python と変えた所: 今すぐ配信・AI解説は GitHub Actions を起動する / 「テスト」は kv の mock_specs を返す。
-import { GENRE_KEYS, SELECTABLE_KEYS } from "./genres";
+import { SELECTABLE_KEYS, canonicalGenre, genreLabel, resolveEnabledGenres } from "./genres";
 import { type Env, dispatch, fetchLimitUsed, memberCount, reply, replyMessages } from "./line";
 import {
-  type Item, SLOT_LABEL, type Spec, type Sub, detailSpec, feedbackSpec, genreSelectSpec, helpSpec, lineText,
+  type Item, SLOT_LABEL, type Spec, type Sub, detailSpecs, feedbackSpec, genreSelectSpec, helpSpec, lineText,
   menuSpec, settingsSummaryText, textSpec, timeSelectSpec, titleHash, toMessage,
 } from "./specs";
 
@@ -252,7 +252,7 @@ export async function handleEvent(env: Env, ev: Ev, now: Date = new Date()): Pro
 
 async function startOnboarding(c: Ctx, sub: Sub): Promise<void> {
   sub.onboarding_step = "genres";
-  sub.pending_genres = sub.is_onboarded ? [...sub.enabled_genres] : [];
+  sub.pending_genres = sub.is_onboarded ? resolveEnabledGenres(sub.enabled_genres) : [];
   await saveSub(c.db, sub);
   await c.say(
     textSpec("友だち追加ありがとうございます！\nXから毎日その日のニュースをお届けします。\nまず受け取るジャンルを選んでください。"),
@@ -362,7 +362,12 @@ async function handlePostback(c: Ctx, sub: Sub, data: string, targetId: string |
   if (data.startsWith("genre:")) {
     const key = afterColon(data);
     if (SELECTABLE_KEYS.includes(key)) {
-      const pending = [...sub.pending_genres];
+      // 編集途中に統合済み・停止済みの旧キーが残っていても正しく付け外しできるよう canonical に正規化
+      const pending: string[] = [];
+      for (const g of sub.pending_genres) {
+        const t = canonicalGenre(g);
+        if (SELECTABLE_KEYS.includes(t) && !pending.includes(t)) pending.push(t);
+      }
       const i = pending.indexOf(key);
       if (i >= 0) pending.splice(i, 1);
       else pending.push(key);
@@ -375,12 +380,13 @@ async function handlePostback(c: Ctx, sub: Sub, data: string, targetId: string |
     await saveSub(c.db, sub);
     await c.say(genreSelectSpec(sub.pending_genres));
   } else if (data === "genre_done") {
-    if (!sub.pending_genres.length) {
+    const resolved = resolveEnabledGenres(sub.pending_genres);
+    if (!resolved.length) {
       await c.say(textSpec("少なくとも1つのジャンルを選んでください。"), genreSelectSpec(sub.pending_genres));
       return;
     }
-    // 表示順を GENRE_KEYS に合わせて確定
-    sub.enabled_genres = GENRE_KEYS.filter((g) => sub.pending_genres.includes(g));
+    // 有効なジャンルを表示順(ENABLED_KEYS 順)に合わせて確定
+    sub.enabled_genres = resolved;
     if (sub.is_onboarded) {
       sub.onboarding_step = "done";
       await saveSub(c.db, sub);
@@ -388,7 +394,7 @@ async function handlePostback(c: Ctx, sub: Sub, data: string, targetId: string |
     } else {
       sub.onboarding_step = "morning";
       await saveSub(c.db, sub);
-      await c.say(textSpec("ジャンルを設定しました: " + sub.enabled_genres.join(" / ")), timeSelectSpec("morning"));
+      await c.say(textSpec("ジャンルを設定しました: " + resolved.map(genreLabel).join(" / ")), timeSelectSpec("morning"));
     }
   } else if (data.startsWith("time:")) {
     // 時刻設定中以外で、履歴に残った古い時刻ボタンを押されても時刻を書き換えない
@@ -404,7 +410,7 @@ async function handlePostback(c: Ctx, sub: Sub, data: string, targetId: string |
     else await c.say(menuSpec("メニュー")); // 旧形式など想定外の data でも無反応にしない
   } else if (data === "genre_edit") {
     sub.onboarding_step = "genres";
-    sub.pending_genres = [...sub.enabled_genres];
+    sub.pending_genres = resolveEnabledGenres(sub.enabled_genres);
     await saveSub(c.db, sub);
     await c.say(genreSelectSpec(sub.pending_genres));
   } else if (data === "morning_edit" || data === "evening_edit") {
@@ -439,7 +445,7 @@ async function handleDetail(c: Ctx, payload: string): Promise<void> {
     await c.say(textSpec(NOT_FOUND_MSG));
     return;
   }
-  await c.say(await detailSpec(item, payload.trim()));
+  await c.say(...(await detailSpecs(item, payload.trim())));
 }
 
 async function doCancel(c: Ctx, sub: Sub): Promise<void> {
@@ -574,7 +580,7 @@ function runsLeft(sub: Sub, now: Date): number {
 /** 朝の配信を受ける購読者(初期設定済み・朝が有効・ジャンルあり)。 */
 async function morningSubscribers(db: D1Database): Promise<Sub[]> {
   const { results } = await db.prepare("SELECT * FROM subscriber WHERE is_onboarded = 1").all<Row>();
-  return results.map(toSub).filter((s) => s.morning_enabled && s.enabled_genres.length > 0);
+  return results.map(toSub).filter((s) => s.morning_enabled && resolveEnabledGenres(s.enabled_genres).length > 0);
 }
 
 /** 朝の配信以外の push を to へ送る判定の材料。1つでも取れなければ null(送らない側に倒す)。 */

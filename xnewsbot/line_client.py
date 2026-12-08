@@ -21,7 +21,8 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .feedback import title_hash
-from .genres import ALWAYS_KEYS, GENRES, PRIVATE_KEYS, SELECTABLE_KEYS, empty_note
+from .genres import (ALWAYS_KEYS, GENRES, PRIVATE_KEYS, SELECTABLE_KEYS, canonical_genre,
+                     empty_note, resolve_enabled_genres)
 from .models import SLOT_LABEL, NewsItem, Subscriber
 
 log = logging.getLogger(__name__)
@@ -49,9 +50,14 @@ def _qr(label: str, data: str) -> dict:
 
 
 def genre_select_spec(selected: list[str]) -> dict:
-    sel = [g for g in selected if g in GENRES]
+    # 選択順を保ちつつ有効な選択可能ジャンルへ解決(統合済みの旧キーも統合先として扱う)
+    sel: list[str] = []
+    for g in selected:
+        t = canonical_genre(g)
+        if t in SELECTABLE_KEYS and t not in sel:
+            sel.append(t)
     if sel:
-        head = "受け取るジャンルを選んでください(複数可)。\n現在の選択: " + " / ".join(sel)
+        head = "受け取るジャンルを選んでください(複数可)。\n現在の選択: " + " / ".join(_genre_label(g) for g in sel)
     else:
         head = "受け取るジャンルを選んでください(複数可)。タップで追加できます。"
     toggles = [
@@ -94,7 +100,8 @@ def menu_spec(text: str = "メニュー") -> dict:
 
 
 def settings_summary_text(sub: Subscriber) -> str:
-    g = " / ".join(sub.enabled_genres) if sub.enabled_genres else "(未設定)"
+    resolved = resolve_enabled_genres(sub.enabled_genres)
+    g = " / ".join(_genre_label(k) for k in resolved) if resolved else "(未設定)"
     m = f"{sub.morning_hour:02d}:{sub.morning_minute:02d}" if sub.morning_enabled else "オフ"
     e = f"{sub.evening_hour:02d}:{sub.evening_minute:02d}" if sub.evening_enabled else "オフ"
     return f"現在の設定\n・ジャンル: {g}\n・朝の配信: {m}\n・夜の配信: {e}"
@@ -158,21 +165,6 @@ def _genre_color(genre: str) -> str:
     return GENRE_COLORS.get(genre, OTHER_COLOR)
 
 
-def _genre_mark(genre: str) -> str:
-    """ジャンルの一番上の1件の左に付ける短い印(英字の名前はそのまま=AI、ほかは先頭1文字=仮・論・株)。"""
-    label = _genre_label(genre)
-    return label[:2] if label.isascii() else label[:1]
-
-
-def _mark_badge(genre: str) -> dict:
-    """ジャンル色の小さな四角に白い印。11-20 本人指示でジャンルの色帯ヘッダーの代わりに、大きいニュースの横にだけ付ける
-    (全行に付けたら「キモい」と却下。付けるのはジャンルの一番上の1件だけ)。"""
-    return {"type": "box", "layout": "vertical", "width": "20px", "height": "20px", "flex": 0,
-            "backgroundColor": _genre_color(genre), "cornerRadius": "4px", "justifyContent": "center",
-            "contents": [{"type": "text", "text": _genre_mark(genre), "size": "xxs", "weight": "bold",
-                          "color": "#FFFFFF", "align": "center"}]}
-
-
 def _detail_data(item: NewsItem, digest_date: date | None, slot: str | None) -> str:
     """「詳細を見る」postback の data。
 
@@ -188,44 +180,6 @@ def _detail_data(item: NewsItem, digest_date: date | None, slot: str | None) -> 
 def _detail_action(item: NewsItem, digest_date: date | None, slot: str | None) -> dict:
     return {"type": "postback", "data": _detail_data(item, digest_date, slot),
             "displayText": f"詳細: {item.title[:30]}"}
-
-
-RATE_LABEL = "評価する"
-
-
-def _rate_key(item: NewsItem, digest_date: date | None, slot: str | None) -> str | None:
-    """評価の記事キー `YYYYMMDD:slot:genre:<見出しハッシュ8桁>`(onboarding._resolve_feedback_item)。
-
-    詳細の rank キーは同じ日に取り込み直すと同じ rank が別の記事を指すので、評価は見出しで引く。
-    日付/スロットが無い文脈(モック表示)は架空の記事なので None(評価を出さない)。"""
-    if digest_date is None or slot is None:
-        return None
-    return f"{digest_date:%Y%m%d}:{slot}:{item.genre}:{title_hash(item.title)}"
-
-
-def _meta_row(item: NewsItem, action: dict, now: datetime, rate_key: str | None = None,
-              **style) -> dict | None:
-    """出典・時刻の行。rate_key があれば右端に控えめな「評価する」(押すと postback `rate:<記事キー>`、
-    onboarding._handle_feedback)。
-
-    行全体のタップ(詳細)とは別に、この文字だけ押せる。displayText は付けない(グループのトークに
-    「評価する」と流さない)。rate_key が無ければ従来どおり出典・時刻の文字だけ(無ければ None)。
-    style は出典・時刻の文字に足す属性(大きいニュースは wrap、注目は margin を行の側へ)。"""
-    meta = _meta_text(item, now)
-    if rate_key is None:
-        return {"type": "text", "text": meta, "size": "xxs", "color": META_COLOR, **style} if meta else None
-    margin = style.pop("margin", None)
-    rate = {"type": "text", "text": RATE_LABEL, "size": "xxs", "color": META_COLOR, "flex": 0,
-            "action": {"type": "postback", "data": f"rate:{rate_key}"}}
-    if meta:
-        # 横並びの text は既定で flex 1(出典・時刻が残りの幅を取り、「評価する」は右端に寄る)
-        row = {"type": "box", "layout": "horizontal", "contents": [
-            {"type": "text", "text": meta, "size": "xxs", "color": META_COLOR, **style}, rate]}
-    else:  # 出典も時刻も無い記事は「評価する」だけを右端に
-        row = {**rate, "flex": 1, "align": "end"}
-    if margin:
-        row["margin"] = margin
-    return row
 
 
 def _sep(margin: str = "md", color: str = RULE_COLOR) -> dict:
@@ -482,6 +436,8 @@ def _point_row(no: int, item: NewsItem, digest_date: date | None, slot: str | No
 
 CREDITS_PER_USD = 100_000  # twitterapi.io: 1 USD = 100,000 クレジット
 X_USAGE_WARN_DAYS = 7      # 残りがこの日数分(今回の使用量換算)を切ったら「要チャージ」
+# 今回使用量 0(402 で尽きた日など)で日数換算できないときの最低残高しきい値(約$0.70・通常約7日分)
+X_USAGE_WARN_CREDITS = 70_000
 USAGE_FAILED = "取得できませんでした"
 
 
@@ -491,50 +447,46 @@ def _usage_row(label: str, text: str, low: bool) -> dict:
             "color": UP_COLOR if low else SUB_COLOR, "margin": "sm", "wrap": True}
 
 
-def _x_usage_row(x_usage: dict | None) -> dict:
-    """「X（ニュース取得）  残り…クレジット（約$…）・あと約N日／今回 …」の1行。
-
-    データが無い/不正でも「取得できませんでした」で必ず出す(行の場所を毎回同じにして迷わせない)。
-    「あと約N日」は 残り ÷ 今回の使用量(使用量0なら出さない)。残りが7日分未満なら赤系で「要チャージ: 」を付ける。"""
+def _x_usage_row(x_usage: dict | None) -> dict | None:
+    """X の残りクレジットの行。通常時(十分残っている)は出さない(None)。
+    取得失敗(None・形式不正)は「取得できませんでした」、残りが少ないときは赤系で「要チャージ」を返す。
+    クレジットが尽きて used<=0 になった日も見逃さないよう、残高が X_USAGE_WARN_CREDITS 未満なら警告する。"""
     label = "X（ニュース取得）"
     try:
         used, remaining = int(x_usage["used"]), int(x_usage["remaining"])
     except (TypeError, KeyError, ValueError):
         return _usage_row(label, USAGE_FAILED, False)
-    text = f"残り {remaining:,}クレジット（約${remaining / CREDITS_PER_USD:.2f}）"
-    low = False
-    if used > 0:
-        days = remaining // used
-        text += f"・あと約{days}日"
-        low = days < X_USAGE_WARN_DAYS
-    text += f"／今回 {used:,}"
-    if low:
-        text = "要チャージ: " + text
-    return _usage_row(label, text, low)
+    if used <= 0:
+        if remaining >= X_USAGE_WARN_CREDITS:
+            return None
+        text = f"要チャージ: 残り {remaining:,}クレジット（約${remaining / CREDITS_PER_USD:.2f}）／今回 {used:,}"
+        return _usage_row(label, text, True)
+    days = remaining // used
+    if days >= X_USAGE_WARN_DAYS:
+        return None
+    text = f"要チャージ: 残り {remaining:,}クレジット（約${remaining / CREDITS_PER_USD:.2f}）・あと約{days}日／今回 {used:,}"
+    return _usage_row(label, text, True)
 
 
 LINE_QUOTA_WARN_RUNS = 7   # 今月の残りがこの回数分(今回の配信コスト換算)を切ったら「要注意」
 
 
-def _line_quota_row(line_quota: dict | None) -> dict:
-    """「LINE（配信）  今月 残り…/…通・あと約N回／今回 …通」の1行。無い/不正なら「取得できませんでした」。
-
-    残り = limit - used - cost(この配信を送った後の残り。負なら 0)。あと約N回 = 残り ÷ cost。
-    残り回数が7回未満なら赤系で「要注意: 」を付ける。"""
+def _line_quota_row(line_quota: dict | None) -> dict | None:
+    """LINE の今月の残り回数が LINE_QUOTA_WARN_RUNS 回未満のときだけ警告行(赤系)を返す。
+    普段の朝(十分残っている・データ未取得)は出さない(None)。"""
     label = "LINE（配信）"
     try:
         limit, used, cost = (int(line_quota[k]) for k in ("limit", "used", "cost"))
     except (TypeError, KeyError, ValueError):
-        return _usage_row(label, USAGE_FAILED, False)
+        return None
     if cost <= 0:
-        return _usage_row(label, USAGE_FAILED, False)
+        return None
     remaining = max(limit - used - cost, 0)
     runs = remaining // cost
-    text = f"今月 残り {remaining}/{limit}通・あと約{runs}回／今回 {cost}通"
-    low = runs < LINE_QUOTA_WARN_RUNS
-    if low:
-        text = "要注意: " + text
-    return _usage_row(label, text, low)
+    if runs >= LINE_QUOTA_WARN_RUNS:
+        return None
+    text = f"要注意: 今月 残り {remaining}/{limit}通・あと約{runs}回／今回 {cost}通"
+    return _usage_row(label, text, True)
 
 
 MARKET_HINT = "市況・今日の予定・決算はこの下 ↓"
@@ -557,7 +509,7 @@ def _sub_title(text: str) -> dict:
 def _summary_bubble(points: list[NewsItem], heading: str, total: int, digest_date, slot,
                     has_market: bool, x_usage: dict | None = None,
                     line_quota: dict | None = None, empty_genres: list[str] | None = None) -> dict:
-    """1通目の1枚目: 見出し → 今日の要点 → 残り使用量。目次は 11-19 に本人指示で廃止。
+    """1通目の1枚目: 見出し → 今日の要点(→ 警告時のみ残り使用量)。目次は廃止。
     empty_genres(今日は0件だったジャンル)のうち genres.toml の empty_note があるものは、末尾に1行ずつ出す。"""
     contents: list[dict] = [
         {"type": "text", "text": heading, "size": "lg", "weight": "bold", "color": TITLE_COLOR},
@@ -570,10 +522,11 @@ def _summary_bubble(points: list[NewsItem], heading: str, total: int, digest_dat
     contents += _section_title("今日の要点")
     contents += [_point_row(i, it, digest_date, slot) for i, it in enumerate(points, 1)]
 
-    # 残り使用量は他の見出しと同じ書式の節にし、データが無くても必ず出す(どこにあるか迷わせない)
-    contents += _section_title("残り使用量")
-    contents.append(_x_usage_row(x_usage))
-    contents.append(_line_quota_row(line_quota))
+    # 残り使用量は警告(残りが少ない)または取得失敗が出た項目だけ表示する(普段の朝は出さない)
+    usage_rows = [r for r in (_x_usage_row(x_usage), _line_quota_row(line_quota)) if r is not None]
+    if usage_rows:
+        contents += _section_title("残り使用量")
+        contents += usage_rows
 
     for g in empty_genres or []:
         if empty_note(g):
@@ -734,159 +687,116 @@ def _market_bubble(market: list[dict] | None, schedule: list[dict] | None,
     return _fit_component(bubble, BUBBLE_MAX_BYTES)
 
 
-# -- ジャンルごとのカード(大きいニュース → 注目 → その他の見出し) --
+# -- ジャンルごとのカード(B1: 新聞風にすっきり。重要=太字 / 通常=細字の2段) --
 
-# 主以外の記事を score で2段に分ける境目。curate_prompt の目安で 50台=押さえておきたい
-NOTABLE_MIN_SCORE = 50
-TIER_HEADINGS = {"notable": "注目", "brief": "その他の見出し"}
+TIER_RULE_COLOR = "#DDDDDD"
 
 
-CHEVRON_COLOR = "#BBBBBB"
-BIG_BG = "#F5F6F8"
+def _genre_heading(genre: str) -> list[dict]:
+    """ジャンル見出し: 左寄せの小さな色文字＋極細の横線1本だけ(色帯ヘッダーや四角バッジは使わない)。"""
+    return [
+        {"type": "text", "text": _genre_label(genre), "size": "xs", "weight": "bold",
+         "color": _genre_color(genre)},
+        _sep("sm", RULE_COLOR),
+    ]
 
 
-def _title_row(item: NewsItem, action: dict, now: datetime, rate_key: str | None,
-               title_style: dict, badge: bool = False, **box) -> dict:
-    """見出しだけの1件(11-19 本人指示: 要約は出さず、タップで詳細=解説を開く)。
-    (大きいニュースだけ左端にジャンルの印)、見出し → 出典・時刻(右端に「評価する」)、右端に「›」。行全体のタップで詳細。"""
-    # 見出しは2行まで(11-20 本人「2行が限界、3行は無し」)。プロンプトの幅36で収まらなかった分は LINE が「…」で切る
-    left: list[dict] = [{"type": "text", "text": item.title, "wrap": True, "maxLines": 2, **title_style}]
-    meta = _meta_row(item, action, now, rate_key)
+def _title_row(item: NewsItem, action: dict, now: datetime, title_style: dict, **box) -> dict:
+    """見出しだけの1件(B1: 新聞風にすっきり)。見出し(2行まで)＋極小の出典・時刻。
+    灰色札・右端の「›」・一覧側の「評価する」は出さない(評価は詳細を開いた先からできる)。行全体タップで詳細。"""
+    contents: list[dict] = [{"type": "text", "text": item.title, "wrap": True, "maxLines": 2, **title_style}]
+    meta = _meta_text(item, now)
     if meta:
-        left.append(meta)
-    return {"type": "box", "layout": "horizontal", "spacing": "md", "action": action, **box,
-            "contents": [
-                *([_mark_badge(item.genre)] if badge else []),
-                {"type": "box", "layout": "vertical", "flex": 1, "contents": left},
-                {"type": "text", "text": "›", "size": "lg", "color": CHEVRON_COLOR, "flex": 0,
-                 "gravity": "center"},
-            ]}
+        contents.append({"type": "text", "text": meta, "size": "xxs", "color": META_COLOR, "margin": "xs"})
+    return {"type": "box", "layout": "vertical", "action": action, **box, "contents": contents}
 
 
-def _big_block(item: NewsItem, color: str, action: dict, now: datetime,
-               rate_key: str | None = None, badge: bool = False) -> dict:
-    """大きいニュース1件: 薄い灰色の札に大きめの太字の見出し。badge=ジャンルの先頭の1件だけ左にジャンルの印。"""
-    row = _title_row(item, action, now, rate_key,
-                     {"size": "md", "weight": "bold", "color": TITLE_COLOR}, badge=badge)
-    row.pop("action")  # タップは札全体で受ける(同じ詳細の action を二重に持たない)
-    return {"type": "box", "layout": "vertical", "backgroundColor": BIG_BG,
-            "cornerRadius": "md", "paddingAll": "10px", "action": action, "contents": [row]}
+def _big_row(item: NewsItem, action: dict, now: datetime) -> dict:
+    """重要ニュース(big)の1行: 白背景に太字の見出し。"""
+    return _title_row(item, action, now, {"size": "sm", "weight": "bold", "color": TITLE_COLOR}, margin="md")
 
 
-def _notable_row(item: NewsItem, action: dict, now: datetime, rate_key: str | None = None) -> dict:
-    """注目ニュースの1行: 太字の見出し。"""
-    return _title_row(item, action, now, rate_key,
-                      {"size": "sm", "weight": "bold", "color": TITLE_COLOR}, margin="sm")
-
-
-def _brief_row(item: NewsItem, action: dict, now: datetime, rate_key: str | None = None) -> dict:
-    """その他の見出しの1行: 細字の見出し。"""
-    return _title_row(item, action, now, rate_key, {"size": "sm", "color": TEXT_COLOR}, margin="sm")
+def _normal_row(item: NewsItem, action: dict, now: datetime) -> dict:
+    """通常ニュース(small)の1行: 細字の見出し。"""
+    return _title_row(item, action, now, {"size": "sm", "color": TEXT_COLOR}, margin="md")
 
 
 def _split_main_others(grouped: dict[str, list[NewsItem]]
                        ) -> tuple[dict[str, list[NewsItem]], dict[str, list[NewsItem]]]:
-    """grouped を「主なニュース」(big)と「ほかのニュース」(残り)に分ける。ジャンル順は grouped のまま、
-    ジャンル内は rank 順。big が0件のジャンルは rank 最上位の1件を主へ上げ、その記事はほか側から除く
-    (どのジャンルも主なニュースに顔を出すように)。0件のジャンルはどちらにも入れない。"""
+    """grouped を「主なニュース」(big)と「ほかのニュース」(small)に分ける。ジャンル順は grouped のまま、
+    ジャンル内は rank 順。big が0件のジャンルでも強制的に big へ上げない。"""
     main: dict[str, list[NewsItem]] = {}
     others: dict[str, list[NewsItem]] = {}
     for genre, items in grouped.items():
         if not items:
             continue
         ordered = sorted(items, key=lambda it: it.rank)
-        tops = [it for it in ordered if it.importance == "big"] or ordered[:1]
-        # NewsItem は値で == 比較されるので、同じ記事かどうかは id() で見る
-        top_ids = {id(it) for it in tops}
-        main[genre] = tops
-        rest = [it for it in ordered if id(it) not in top_ids]
+        tops = [it for it in ordered if it.importance == "big"]
+        rest = [it for it in ordered if it.importance != "big"]
+        if tops:
+            main[genre] = tops
         if rest:
             others[genre] = rest
     return main, others
 
 
 def _genre_units(items: list[NewsItem]) -> list[tuple[str, NewsItem]]:
-    """1ジャンルの記事を (段, 記事) の列に: 大きいニュース(big。無ければ rank 最上位の1件)→
-    注目(score >= NOTABLE_MIN_SCORE)→ その他の見出し。段の中は rank 順。"""
-    main, others = _split_main_others({"_": items})
-    rest = others.get("_", [])
-    return ([("big", it) for it in main.get("_", [])]
-            + [("notable", it) for it in rest if (it.score or 0) >= NOTABLE_MIN_SCORE]
-            + [("brief", it) for it in rest if (it.score or 0) < NOTABLE_MIN_SCORE])
+    """1ジャンルの記事を (段, 記事) の列に: 重要(big) → 通常(normal)。段の中は rank 順。
+    big が0件でも強制的に big へ上げない。"""
+    ordered = sorted(items, key=lambda it: it.rank)
+    return ([("big", it) for it in ordered if it.importance == "big"]
+            + [("normal", it) for it in ordered if it.importance != "big"])
 
 
-def _page_body(genre: str, units: list[tuple[str, dict]]) -> list[dict]:
-    """1枚の本文。段が変わるところ(とページ先頭)に小見出し「注目」「その他の見出し」を置く。
-    大きいニュースには小見出しを付けない(ヘッダーのジャンル名がそのまま見出しになる)。"""
-    color = _genre_color(genre)
-    body: list[dict] = []
+def _page_body(genre: str, units: list[tuple[str, dict]], first_page: bool = True) -> list[dict]:
+    """1枚の本文。先頭ページだけ左寄せの色文字ジャンル名＋細線1本を置く。
+    小見出し(注目/その他の見出し)は出さず、重要(太字)と通常(細字)の境目だけ少し濃い細線で区切る。"""
+    body: list[dict] = _genre_heading(genre) if first_page else []
     prev = None
-    for tier, comp in units:
-        if tier != prev:
-            if body:
-                body.append(_sep("lg"))
-            if tier in TIER_HEADINGS:
-                head = {"type": "text", "text": TIER_HEADINGS[tier], "size": "xs", "weight": "bold",
-                        "color": color}
-                if body:
-                    head["margin"] = "md"
-                body.append(head)
-        elif tier == "big":  # 大きいニュースは札そのものが区切りなので線は引かず間を空ける
-            comp = {**comp, "margin": "sm"}
+    for idx, (tier, comp) in enumerate(units):
+        if idx == 0:
+            if not first_page:
+                comp = {k: v for k, v in comp.items() if k != "margin"}
+        elif tier != prev:
+            body.append(_sep("md", TIER_RULE_COLOR))
         else:
-            body.append(_sep("sm", "#F2F2F2"))
+            body.append(_sep("md", "#F2F2F2"))
         body.append(comp)
         prev = tier
     return body
 
 
-def _genre_bubble(genre: str, head: str, note: str, body: list[dict]) -> dict:
-    """ジャンルのカード。11-20 本人指示で色帯ヘッダー(ジャンル名・件数)をやめ、ジャンルの一番上の1件の印で示す
-    (head・note は呼び出し側の互換のため受け取るだけ)。ジャンルの境目は _stack の区切り線。"""
+def _genre_bubble(genre: str, body: list[dict]) -> dict:
+    """ジャンルのカード(白背景の縦バブル。色帯ヘッダーは使わない)。"""
     return {"type": "bubble", "size": "giga",
-            "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": body}}
-
-
-# 「評価する」を付ける範囲(段)。重い日は上の段から順に落として、記事の省略を増やさない
-RATE_NONE, RATE_TOP, RATE_ALL = 0, 1, 2   # なし / big と notable の行だけ / 全行
+            "body": {"type": "box", "layout": "vertical", "paddingAll": "16px", "contents": body}}
 
 
 def _genre_pages(genre: str, units: list[tuple[str, NewsItem]], total: int, digest_date, slot,
-                 now: datetime, rate: int = RATE_ALL, first_room: int | None = None) -> list[Entry]:
+                 now: datetime, first_room: int | None = None) -> list[Entry]:
     """1ジャンルの (段, 記事) 列を、1通(28000B)に収まるカードに記事単位で分ける(縦に長くてよい)。
-    ヘッダー右は「{total}件 k/n」(1枚なら「{total}件」)。total は省略前のジャンルの件数。
-    単体で上限を超える記事は切り詰める(_fit_component)。rate は「評価する」を付ける段(RATE_*)。
+    単体で上限を超える記事は切り詰める(_fit_component)。
     first_room: 1枚目を前のジャンルと同じ通の残り(バイト)に入れるときの空き。2枚目以降は1通分。"""
-    label = _genre_label(genre)
-    color = _genre_color(genre)
-
-    def rk(it: NewsItem, level: int) -> str | None:
-        return _rate_key(it, digest_date, slot) if rate >= level else None
-
-    # ジャンルの印はジャンルの一番上の1件にだけ付ける(11-20 本人指示。全行・全 big に付けたら却下)
-    builders = {"big": lambda it, a: _big_block(it, color, a, now, rk(it, RATE_TOP),
-                                                badge=it is units[0][1]),
-                "notable": lambda it, a: _notable_row(it, a, now, rk(it, RATE_TOP)),
-                "brief": lambda it, a: _brief_row(it, a, now, rk(it, RATE_ALL))}
+    builders = {"big": lambda it, a: _big_row(it, a, now),
+                "normal": lambda it, a: _normal_row(it, a, now)}
     if not units:
         return []
 
-    def bubble(page, note):
-        return _genre_bubble(genre, label, note, _page_body(genre, [(t, c) for t, c, _it in page]))
+    def bubble(page, first_page: bool):
+        return _genre_bubble(genre, _page_body(genre, [(t, c) for t, c, _it in page], first_page=first_page))
 
-    base = _byte_size(_stack([bubble([], f"{total}件 00/00")]))
-    # 小見出し・区切り線のぶん(200B)も残して、1件だけのカードが必ず上限に収まるようにする
+    base = _byte_size(_stack([_genre_bubble(genre, _genre_heading(genre))]))
+    # 区切り線のぶん(200B)も残して、1件だけのカードが必ず上限に収まるようにする
     budget = BUBBLE_MAX_BYTES - base - 200
     comps = [(tier, _fit_component(builders[tier](it, _detail_action(it, digest_date, slot)), budget), it)
              for tier, it in units]
-    # バイト数は部品ごとの大きさ + 区切り線(1件ごと)・小見出し(段ごと、多くて2つ)のぶんで見積もる(実測より大きめ)
-    byte_room = BUBBLE_MAX_BYTES - base - 2 * 250
-    room = byte_room if first_room is None else first_room - base - 2 * 250
+    byte_room = BUBBLE_MAX_BYTES - base - 200
+    room = byte_room if first_room is None else first_room - base - 200
     pages: list[list[tuple[str, dict, NewsItem]]] = []
     cur: list[tuple[str, dict, NewsItem]] = []
     nbytes = 0
     for unit in comps:
-        size = _byte_size(unit[1]) + 120
+        size = _byte_size(unit[1]) + 90
         if cur and nbytes + size > (room if not pages else byte_room):
             pages.append(cur)
             cur, nbytes = [], 0
@@ -894,9 +804,7 @@ def _genre_pages(genre: str, units: list[tuple[str, NewsItem]], total: int, dige
         nbytes += size
     if cur:
         pages.append(cur)
-    n = len(pages)
-    return [(bubble(page, f"{total}件" if n == 1 else f"{total}件 {k}/{n}"),
-             len(page), genre, page[0][2].title)
+    return [(bubble(page, k == 1), len(page), genre, page[0][2].title)
             for k, page in enumerate(pages, 1)]
 
 
@@ -999,16 +907,16 @@ def _omit_note(n: int) -> Entry:
 
 
 def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, now: datetime,
-                     slots: int, rate: int = RATE_ALL) -> list[list[Entry]]:
+                     slots: int) -> list[list[Entry]]:
     """ジャンルごとのカードを slots 通以内のメッセージに割り付ける。
-    入りきらないときは「その他の見出し」を末尾から削る(残りの多いジャンルから1件ずつ。どのジャンルも
-    見出しが偏って消えないように)。削った件数は最後のメッセージ末尾に「ほか N 件は省略」と出す
-    (黙って消さない)。見出しを全部削っても入らないときだけ、後ろのカードごと落とす。
+    入りきらないときは通常ニュース(normal)を末尾から削る(残りの多いジャンルから1件ずつ。どのジャンルも
+    偏って消えないように)。削った件数は最後のメッセージ末尾に「ほか N 件は省略」と出す(黙って消さない)。
+    通常ニュースを全部削っても入らないときだけ、後ろのカードごと落とす。
     1ジャンル=1通の詰め方(_pack_genres)で通数が足りない日は、ジャンルを前の通の残りから
     記事単位で続けて詰める(flow)。見出しを削るのはそれでも入らないときだけ。"""
     units = {g: _genre_units(items) for g, items in grouped.items() if items}
     totals = {g: len(grouped[g]) for g in units}
-    remaining = {g: sum(1 for t, _ in us if t == "brief") for g, us in units.items()}
+    remaining = {g: sum(1 for t, _ in us if t == "normal") for g, us in units.items()}
     order: list[str] = []   # 削る順(ジャンル名を1件ずつ)
     while any(remaining.values()):
         g = max(reversed(list(remaining)), key=lambda k: remaining[k])  # 同数なら後ろのジャンルから
@@ -1023,8 +931,7 @@ def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, now:
         for g, us in units.items():
             key = (g, cut[g])
             if key not in cache:
-                cache[key] = _genre_pages(g, us[:len(us) - cut[g]], totals[g], digest_date, slot, now,
-                                          rate)
+                cache[key] = _genre_pages(g, us[:len(us) - cut[g]], totals[g], digest_date, slot, now)
             blocks.append(cache[key])
         cars = _pack_genres(blocks, slots)
         # 省略の注記まで入るときだけ1ジャンル1通を採る。注記が入らないのに採ると、二分探索が
@@ -1040,11 +947,11 @@ def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, now:
         for g, us in units.items():
             kept = us[:len(us) - cut[g]]
             room = BUBBLE_MAX_BYTES - _byte_size(_stack([e[0] for e in cur])) if cur else None
-            pages = _genre_pages(g, kept, totals[g], digest_date, slot, now, rate, first_room=room)
+            pages = _genre_pages(g, kept, totals[g], digest_date, slot, now, first_room=room)
             if cur and not _fits(cur, pages[:1]):  # 残りに1件も入らない: 次の通から始める
                 msgs.append(cur)
                 cur = []
-                pages = _genre_pages(g, kept, totals[g], digest_date, slot, now, rate)
+                pages = _genre_pages(g, kept, totals[g], digest_date, slot, now)
             for i, page in enumerate(pages):
                 if i:
                     msgs.append(cur)
@@ -1071,7 +978,7 @@ def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, now:
         cars = build(hi)
         cars[-1].append(_omit_note(hi))
         return cars
-    # 見出しを全部削っても入らない: 後ろのカードごと落として、落とした件数も数える
+    # 通常記事を全部削っても入らない: 後ろのカードごと落として、落とした件数も数える
     cars = build(len(order))
     kept = cars[:slots]
     dropped = len(order) + sum(e[1] for car in cars[slots:] for e in car)
@@ -1092,12 +999,12 @@ def digest_specs(
     """購読ジャンルの NewsItem 群を配信メッセージ(spec列、最大 max_messages)に変換する。
 
     どの通も縦に長い1枚のバブル(カルーセル=横スワイプは使わない)。
-    1通目: 要点(日付見出し・今日の要点5本・残り使用量)の下にマーケット(市況・今日の予定・
+    1通目: 要点(日付見出し・今日の要点5本・警告時のみ残り使用量)の下にマーケット(市況・今日の予定・
     注目決算・決算サプライズ)。マーケットの中身が無ければ要点だけ。
     2通目以降はジャンルごとのカード(grouped の順=genres.toml の順)を縦に積む。
-    カードの中は 大きいニュース → 注目(score >= 50)→ その他の見出し。どれも見出しと出典だけで、
-    タップで詳細(解説)を開く。
-    - big が0件のジャンルは rank 最上位の1件を大きいニュースに上げる。
+    カードの中は B1(新聞風フラットリスト): 先頭に色文字ジャンル名＋細線、重要(big)=太字 / 通常(small)=細字の2段。
+    どれも見出し(2行まで)と出典だけで、タップで詳細(解説・評価)を開く。
+    - big が0件のジャンルを強制的に big に上げない。
     - 原則1ジャンル=1通。通数が足りない日だけ隣り合う小さいジャンルを1通にまとめる(_pack_genres)。
     - 件数は黙って削らない: 入りきらない分は最後に「ほか N 件は省略」(_genre_carousels)。
     - 0件のジャンルは出さない。全ジャンル0件ならテキスト1通。
@@ -1113,25 +1020,9 @@ def digest_specs(
     if now.tzinfo is None:
         now = now.replace(tzinfo=ZoneInfo(DEFAULT_TZ))
 
-    def shown(cs: list[list[Entry]]) -> int:
-        return sum(e[1] for car in cs for e in car)
-
-    # 「評価する」は記事キーの分だけ重い。省略が出る日は「全行」→「big と notable の行だけ」→「なし」の順に
-    # 組み直し、最も多く載る段のうち評価リンクが最も多い段を採る(評価のために記事の省略を増やさない)。
-    # 日付/スロットが無い文脈(モック)は架空なので評価を出さない。
-    rate = digest_date is not None and slot is not None
-
     def layout(slots: int) -> list[list[Entry]]:
         """ジャンルを slots 通に詰める。"""
-        cars = _genre_carousels(grouped, digest_date, slot, now, slots, RATE_ALL if rate else RATE_NONE)
-        if rate:
-            for level in (RATE_TOP, RATE_NONE):
-                if shown(cars) >= total:
-                    break
-                trial = _genre_carousels(grouped, digest_date, slot, now, slots, level)
-                if shown(trial) > shown(cars):  # 同数なら評価リンクの多い上の段のまま
-                    cars = trial
-        return cars
+        return _genre_carousels(grouped, digest_date, slot, now, slots)
 
     d = digest_date or now.date()
     slot_word = "夜" if slot == "evening" else "朝"
@@ -1238,6 +1129,51 @@ def feedback_spec(title: str, key: str) -> dict:
     return {"type": "flex", "alt": f"この記事の評価: {title}"[:ALT_MAX_CHARS], "contents": bubble}
 
 
+def detail_feedback_spec(title: str, key: str, quick_reply: list[dict] | None = None) -> dict:
+    """詳細の2通目に出す評価バブル(B1: 新聞風・控えめ。PC 版 LINE でも押せるボタン)。
+
+    クイックリプライは LINE PC に出ず、グループで誰かが発言すると消えるため、詳細返信(reply=無料)の
+    2通目として控えめなボタン付きバブルを添える。スマホ版でも「AI解説」のクイックリプライが消えないよう
+    最後のメッセージとなるこのバブルに quick_reply を引き継ぐ。displayText は付けない。"""
+    def button(label: str, verdict: str) -> dict:
+        return {"type": "button", "style": "secondary", "height": "sm", "flex": 1,
+                "action": {"type": "postback", "label": label, "data": f"fb:{key}:{verdict}"}}
+
+    short_title = title[:60] + ("…" if len(title) > 60 else "")
+    body_contents: list[dict] = [
+        {"type": "text", "text": f"この記事の評価・{FEEDBACK_NOTE}",
+         "size": "xxs", "color": META_COLOR, "wrap": True},
+    ]
+    if short_title:
+        body_contents.append({"type": "text", "text": short_title, "size": "xs", "color": SUB_COLOR,
+                              "maxLines": 1, "margin": "xs"})
+    body_contents.append({
+        "type": "box", "layout": "horizontal", "spacing": "sm", "margin": "sm",
+        "contents": [button("興味あり", "good"), button("興味なし", "bad")],
+    })
+    bubble = {"type": "bubble", "size": "kilo",
+              "body": {"type": "box", "layout": "vertical", "paddingAll": "14px", "contents": body_contents}}
+    spec: dict = {"type": "flex", "alt": f"この記事の評価: {title}"[:ALT_MAX_CHARS], "contents": bubble}
+    if quick_reply:
+        spec["quick_reply"] = quick_reply
+    return spec
+
+
+def detail_specs(item: NewsItem, payload: str | None = None) -> list[dict]:
+    """詳細タップへの返信メッセージ列(reply なので無料・最大2通)。
+
+    安定キー(日付:スロット:ジャンル:rank)のときは、本文テキストの後に PC 版 LINE でも押せる
+    控えめな評価バブル(detail_feedback_spec)を添え、quick_reply(AI解説・評価)は最後のメッセージへ移す。
+    id 直指定(モック・旧ボタン)のときは本文テキスト1通だけ返す。"""
+    base = detail_spec(item, payload)
+    key = payload if payload is not None else str(item.id)
+    parts = key.split(":")
+    if len(parts) != 4:
+        return [base]
+    fb_key = ":".join(parts[:3] + [title_hash(item.title)])
+    return [text_spec(base["text"]), detail_feedback_spec(item.title, fb_key, quick_reply=base["quick_reply"])]
+
+
 # ---------------------------------------------------------------- SDK 送信
 
 def _spec_to_message(spec: dict):
@@ -1251,20 +1187,22 @@ def _spec_to_message(spec: dict):
         TextMessage,
     )
 
+    qr = None
+    if spec.get("quick_reply"):
+        qr = QuickReply(items=[
+            QuickReplyItem(action=PostbackAction(
+                label=q["label"], data=q["data"], displayText=q["label"]
+            ))
+            for q in spec["quick_reply"]
+        ])
+
     if spec["type"] == "text":
-        qr = None
-        if spec.get("quick_reply"):
-            qr = QuickReply(items=[
-                QuickReplyItem(action=PostbackAction(
-                    label=q["label"], data=q["data"], displayText=q["label"]
-                ))
-                for q in spec["quick_reply"]
-            ])
         return TextMessage(text=spec["text"], quickReply=qr)
 
     if spec["type"] == "flex":
         return FlexMessage(altText=spec["alt"],
-                           contents=FlexContainer.from_dict(spec["contents"]))
+                           contents=FlexContainer.from_dict(spec["contents"]),
+                           quickReply=qr)
 
     raise ValueError(f"未知の spec type: {spec['type']}")
 

@@ -33,12 +33,12 @@ def _write_raw(tmp_path: Path, raw: dict) -> Path:
 
 def test_split_raw_groups_and_unknown_goes_to_smaller():
     genres = {"テクノロジー": [{"text": "x" * 10}], "AI": [{"text": "a" * 5000}], "競合": [{"text": "k"}],
-              "暗号資産": [{"text": "s"}], "ロボティクス": [], "新ジャンル": [{"text": "n"}]}
+              "株": [{"text": "s"}], "新ジャンル": [{"text": "n"}]}
     parts = pl.split_raw(_raw(genres))
     assert [list(p["genres"]) for p in parts] == [
-        ["AI", "競合"], ["テクノロジー", "暗号資産", "ロボティクス", "新ジャンル"]]
+        ["AI", "競合"], ["テクノロジー", "株", "新ジャンル"]]
     # recent_titles はその組のジャンルだけ。共通キーはそのまま
-    assert list(parts[1]["recent_titles"]) == ["テクノロジー", "暗号資産", "ロボティクス", "新ジャンル"]
+    assert list(parts[1]["recent_titles"]) == ["テクノロジー", "株", "新ジャンル"]
     for p in parts:
         for k in ("date", "tz", "slot", "market", "schedule", "indicator_results"):
             assert p[k] == _raw(genres)[k]
@@ -58,8 +58,8 @@ def test_split_raw_passes_genre_context_and_recaps_to_own_group():
 
 
 def test_split_raw_skips_empty_group():
-    parts = pl.split_raw(_raw({"テクノロジー": [{"text": "s"}], "ロボティクス": []}))
-    assert len(parts) == 1 and list(parts[0]["genres"]) == ["テクノロジー", "ロボティクス"]
+    parts = pl.split_raw(_raw({"テクノロジー": [{"text": "s"}], "株": []}))
+    assert len(parts) == 1 and list(parts[0]["genres"]) == ["テクノロジー", "株"]
 
 
 def test_cmd_split_small_raw_is_not_split(tmp_path, capsys):
@@ -70,9 +70,9 @@ def test_cmd_split_small_raw_is_not_split(tmp_path, capsys):
 
 
 def test_cmd_split_large_raw_keeps_candidates_and_i(tmp_path, capsys):
-    big = "本" * 2000  # 1候補 約6KB
-    genres = {g: [{"text": f"{g}{j}", "body": big} for j in range(10)]
-              for g in ("AI", "競合", "株", "暗号資産", "テクノロジー", "ロボティクス")}
+    big = "本" * 2500  # 1候補 約7.5KB
+    genres = {g: [{"text": f"{g}{j}", "body": big} for j in range(12)]
+              for g in ("株", "AI", "テクノロジー", "競合")}
     raw = _raw(genres)
     p = _write_raw(tmp_path, raw)
     assert p.stat().st_size >= pl.SPLIT_MIN_BYTES
@@ -83,11 +83,11 @@ def test_cmd_split_large_raw_keeps_candidates_and_i(tmp_path, capsys):
     whole = json.loads(p.read_text(encoding="utf-8"))
     p0, p1 = (json.loads(Path(x).read_text(encoding="utf-8")) for x in paths)
     assert list(p0["genres"]) == ["AI", "競合"]
-    assert list(p1["genres"]) == ["株", "暗号資産", "テクノロジー", "ロボティクス"]
+    assert list(p1["genres"]) == ["株", "テクノロジー"]
     for part in (p0, p1):
         for g, cands in part["genres"].items():
             assert cands == whole["genres"][g]  # 候補も `i` も元の raw と同じ
-            assert [c["i"] for c in cands] == list(range(10))
+            assert [c["i"] for c in cands] == list(range(12))
         assert list(part["recent_titles"]) == list(part["genres"])
         assert part["market"] == raw["market"] and part["schedule"] == raw["schedule"]
 

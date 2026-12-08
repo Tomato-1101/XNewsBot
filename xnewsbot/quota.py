@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from sqlmodel import select
 
+from .genres import resolve_enabled_genres
 from .models import Subscriber
 
 MEMBER_TTL = 600  # グループ人数を取り直す間隔(秒)。押すたびに人数の API を叩かない
@@ -23,7 +24,7 @@ _members: dict[str, tuple[float, int]] = {}
 def morning_subscribers(session) -> list[Subscriber]:
     """朝の配信を受ける購読者(初期設定済み・朝が有効・ジャンルあり)。"""
     subs = session.exec(select(Subscriber).where(Subscriber.is_onboarded == True)).all()  # noqa: E712
-    return [s for s in subs if s.morning_enabled and s.enabled_genres]
+    return [s for s in subs if s.morning_enabled and resolve_enabled_genres(s.enabled_genres)]
 
 
 def member_count(messenger, to: str) -> int | None:

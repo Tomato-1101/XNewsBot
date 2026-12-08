@@ -97,3 +97,39 @@ def test_alert_recovers_interrupted_reservation(monkeypatch, session):
     pl.cmd_alert(SimpleNamespace(text="理由: 前回途中で停止"))
     assert len(messenger.calls) == 1
     assert session.get(pl.DeliveryAlert, key).sent
+
+
+def test_disabled_only_subscriber_is_skipped_in_push_pending_alert(monkeypatch, session):
+    """enabled_genres が停止済みジャンルだけ(["ミーム"])の購読者は解決後に空なので対象外。
+    統合済みジャンル(["暗号資産"])は株へ解決されるので対象になる。"""
+    messenger = Alerts()
+    setup_pipeline(monkeypatch, session, messenger)
+    sub = session.get(Subscriber, 1)
+    sub.enabled_genres = ["ミーム"]
+    session.add(sub)
+    session.commit()
+
+    delivered = []
+    monkeypatch.setattr(pl, "deliver_to_subscriber",
+                        lambda *a, **kw: (delivered.append(a[1].line_user_id), [{"type": "text"}])[1])
+    pl.cmd_push(SimpleNamespace(user=None, due=True, slot="morning", date=None))
+    assert delivered == []
+
+    with pytest.raises(SystemExit) as exc:
+        pl.cmd_pending(SimpleNamespace(slot="morning"))
+    assert exc.value.code == pl.EXIT_NO_TARGET
+
+    with pytest.raises(SystemExit) as exc:
+        pl.cmd_alert(SimpleNamespace(text="理由: 障害"))
+    assert exc.value.code == pl.EXIT_NO_TARGET
+    assert messenger.calls == []
+
+    # 統合済みキー(暗号資産 -> 株)は有効購読者として扱われる
+    sub.enabled_genres = ["暗号資産"]
+    session.add(sub)
+    session.commit()
+    pl.cmd_pending(SimpleNamespace(slot="morning"))
+    pl.cmd_push(SimpleNamespace(user=None, due=True, slot="morning", date=None))
+    assert delivered == ["test-user"]
+    pl.cmd_alert(SimpleNamespace(text="理由: 障害"))
+    assert [c[0] for c in messenger.calls] == ["test-user"]

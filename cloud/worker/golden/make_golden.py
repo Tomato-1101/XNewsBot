@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from xnewsbot import explain, feedback, onboarding  # noqa: E402
 from xnewsbot import line_client as lc  # noqa: E402
-from xnewsbot.genres import GENRE_KEYS, GENRES, SELECTABLE_KEYS  # noqa: E402
+from xnewsbot.genres import ALIASES, ENABLED_KEYS, GENRE_KEYS, GENRES, SELECTABLE_KEYS  # noqa: E402
 from xnewsbot.models import NewsItem, Subscriber  # noqa: E402
 
 cases: list[dict] = []
@@ -93,8 +93,15 @@ for it in ITEMS:
     add("_tag_text", {"item": it}, lc._tag_text(item))
     for p in PAYLOADS:
         add("detail_spec", {"item": it, "payload": p}, lc.detail_spec(item, p))
+        add("detail_specs", {"item": it, "payload": p}, lc.detail_specs(item, p))
 
 add("feedback_quick_reply", {"key": "20261119:morning:AI:abcd1234"}, lc.feedback_quick_reply("20261119:morning:AI:abcd1234"))
+for title in ("", "見出し", "長" * 60, "長" * 61, "長" * 500, "😀" * 65):
+    add("detail_feedback_spec",
+        {"title": title, "key": "20261119:morning:AI:abcd1234",
+         "quick_reply": [{"label": "AI解説", "data": "explain:20261119:morning:AI:0"}]},
+        lc.detail_feedback_spec(title, "20261119:morning:AI:abcd1234",
+                                quick_reply=[{"label": "AI解説", "data": "explain:20261119:morning:AI:0"}]))
 for title in ("見出し", "長" * 500, "😀" * 450):
     add("feedback_spec", {"title": title, "key": "20261119:morning:AI:abcd1234"},
         lc.feedback_spec(title, "20261119:morning:AI:abcd1234"))
@@ -111,12 +118,15 @@ for text in ("7:30", "7：30", "7時30分", "7時", "0730", "７：３０", " 23
 
 # 送信時の変換(spec → LINE のメッセージ)は SDK のモデルを通した結果と比べる
 for spec in (lc.text_spec("素のテキスト"), lc.menu_spec(), lc.genre_select_spec(["AI"]),
-             lc.feedback_spec("見出し", "20261119:morning:AI:abcd1234")):
+             lc.feedback_spec("見出し", "20261119:morning:AI:abcd1234"),
+             lc.detail_feedback_spec("見出し", "20261119:morning:AI:abcd1234",
+                                     quick_reply=[{"label": "AI解説", "data": "explain:20261119:morning:AI:0"}])):
     add("to_message", {"spec": spec}, lc._spec_to_message(spec).to_dict())
 
 out = {
-    "genres": {"keys": GENRE_KEYS, "labels": {k: GENRES[k]["label"] for k in GENRE_KEYS},
-               "selectable": SELECTABLE_KEYS},
+    "genres": {"keys": GENRE_KEYS, "enabled": ENABLED_KEYS,
+               "labels": {k: GENRES[k]["label"] for k in GENRE_KEYS},
+               "selectable": SELECTABLE_KEYS, "aliases": ALIASES},
     "cases": cases,
 }
 Path(__file__).with_name("golden.json").write_text(

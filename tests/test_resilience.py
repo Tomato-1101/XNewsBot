@@ -91,8 +91,8 @@ def test_ingest_sets_multi_genre_tags(session):
                      genres=["テクノロジー", "AI", "不正なキー"], source_idxs=[0])
     d = digest.ingest_curated(session, "株", D, "morning", [ci], make_tweets(2))
     item = digest.items_of_digest(session, d.id)[0]
-    # 主ジャンル(株)を含め、未知キーは除外、GENRE_KEYS順(AI→株→テクノロジー)で整列
-    assert item.genres == ["AI", "株", "テクノロジー"]
+    # 主ジャンル(株)を含め、未知キーは除外、GENRE_KEYS順(株→AI→テクノロジー)で整列
+    assert item.genres == ["株", "AI", "テクノロジー"]
 
 
 def test_ingest_nonempty_replaces(session):

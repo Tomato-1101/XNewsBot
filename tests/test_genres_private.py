@@ -67,3 +67,25 @@ def test_overlay_unknown_key_is_error(monkeypatch, tmp_path):
     _private(tmp_path, monkeypatch, '[[genre]]\nkey = "公開側に無い"\nkeywords = ["x"]\n')
     with pytest.raises(ValueError, match="公開側に無い"):
         genres._load()
+
+
+def test_disabled_and_merged_genres_resolution():
+    """ミームは enabled=false で停止、暗号資産→株・ロボティクス→テクノロジーへ自動解決され、
+    既存購読者の enabled_genres を壊さず3本柱＋競合＋監視アカウントにまとまる。"""
+    assert not genres.is_enabled("ミーム")
+    assert not genres.is_enabled("暗号資産") and not genres.is_enabled("ロボティクス")
+    for disabled in ("ミーム", "暗号資産", "ロボティクス"):
+        assert disabled not in genres.ENABLED_KEYS
+        assert disabled not in genres.SELECTABLE_KEYS
+    assert genres.GENRES["株"]["label"] == "マーケット"
+    assert genres.GENRES["AI"]["label"] == "実用AI"
+    assert genres.GENRES["テクノロジー"]["label"] == "テック・ロボ"
+    # 既存 D1 の購読者設定をそのまま渡しても3本柱順＋競合＋監視に解決される
+    legacy = ["AI", "株", "暗号資産", "テクノロジー", "ロボティクス", "競合", "ミーム", "監視アカウント"]
+    assert genres.display_genres(legacy) == ["株", "AI", "テクノロジー", "競合", "監視アカウント"]
+    # 旧キーだけ購読していた人でも統合先を受け取れる
+    assert genres.display_genres(["暗号資産", "ロボティクス"]) == ["株", "テクノロジー"]
+    assert genres.display_genres(["ミーム"]) == []
+    assert genres.merged_sources("株") == ["株", "暗号資産"]
+    assert genres.merged_sources("テクノロジー") == ["テクノロジー", "ロボティクス"]
+    assert genres.merged_sources("AI") == ["AI"]

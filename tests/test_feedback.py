@@ -317,6 +317,18 @@ def test_preferences_90_days_and_40_each_newest_first(session):
     assert all(set(p) == {"genre", "title"} for p in prefs["good"] + prefs["bad"])  # summary は入れない
 
 
+def test_preferences_normalizes_legacy_merged_genres(session):
+    """統合済み旧ジャンル(暗号資産→株、ロボティクス→テクノロジー)の評価も統合先キーに正規化される(DB行は変えない)。"""
+    now = T0.replace(tzinfo=UTC)
+    _fb(session, "BTC急落", "U1", "good", T0 - timedelta(hours=2), genre="暗号資産")
+    _fb(session, "人型ロボ量産", "U1", "bad", T0 - timedelta(hours=1), genre="ロボティクス")
+    prefs = feedback.preferences(session, now=now)
+    assert prefs == {
+        "good": [{"genre": "株", "title": "BTC急落"}],
+        "bad": [{"genre": "テクノロジー", "title": "人型ロボ量産"}],
+    }
+
+
 def test_record_reused_item_id_is_a_different_article(session):
     """id が使い回された別の記事(見出しが違う)への評価は、前の記事の評価を上書きしない。"""
     it = _item(session, title="前の記事")
@@ -380,65 +392,52 @@ def _rate_datas(node) -> list[str]:
 
 
 def test_every_row_has_rate_link_next_to_meta():
-    """大きいニュース・注目・その他の見出しの全行に、出典・時刻と同じ小ささの「評価する」(rate:<日付:スロット:ジャンル:見出しハッシュ>。
-    取り込み直しで rank が変わっても別の記事を評価しない)。
-    行全体の「詳細」タップは残し、「評価する」には displayText を付けない(グループに流さない)。"""
+    """B1: 一覧(2通目以降)には「評価する」(rate:)を出さず、詳細画面(detail_spec)のクイックリプライから
+    引き続き「興味あり」「興味なし」(fb:<記事キー>:good|bad)で評価できる。"""
     from .test_line_client import _big, _small
     items = _with_ids({"AI": [_big("AI", 0), _small(1, "AI", score=70), _small(2, "AI", score=30)]})
     specs = lc.digest_specs(items, slot="morning", digest_date=D, now=NOW)
     bubble = _unstack(specs[1]["contents"])[0]
-    keys = [f"rate:20260608:morning:AI:{feedback.title_hash(it.title)}" for it in items["AI"]]
-    assert sorted(_rate_datas(bubble)) == sorted(keys)
-    rates = [n for n in lc._text_nodes(bubble) if n["text"] == lc.RATE_LABEL]
-    assert len(rates) == 3
-    for n in rates:
-        assert (n["size"], n["color"], n["flex"]) == ("xxs", lc.META_COLOR, 0)
-        assert "displayText" not in n["action"]
-    # 行(大きいニュースは札全体)のタップは詳細。評価リンクは各行のものがその行の記事のキー
+    assert _rate_datas(bubble) == []
+    assert "評価する" not in _texts(bubble)
+    # 各行のタップは詳細(detail:)。開いた先の detail_spec に興味あり/興味なしのクイックリプライが付く
     rows = [c for c in bubble["body"]["contents"] if c.get("type") == "box" and c.get("action")]
     assert [r["action"]["data"] for r in rows] == ["detail:20260608:morning:AI:0",
                                                    "detail:20260608:morning:AI:1",
                                                    "detail:20260608:morning:AI:2"]
-    assert all(_rate_datas(r) == [keys[k]] for k, r in enumerate(rows))
-    # 出典も時刻も無い記事でも「評価する」は出る。日付・スロットが無い表示(モック)には出さない(架空の記事なので)
-    bare = _with_ids({"AI": [lc.NewsItem(genre="AI", importance="big", rank=0, title="出典なし")]}, 7)
-    assert _rate_datas(lc.digest_specs(bare, slot="morning", digest_date=D, now=NOW)[1]) == [
-        f"rate:20260608:morning:AI:{feedback.title_hash('出典なし')}"]
-    assert _rate_datas(lc.digest_specs(bare, now=NOW)[1]) == []
+    for it, r in zip(items["AI"], rows):
+        payload = r["action"]["data"].split(":", 1)[1]
+        detail_msgs = lc.detail_specs(it, payload)
+        h = feedback.title_hash(it.title)
+        assert len(detail_msgs) == 2 and detail_msgs[0]["type"] == "text" and detail_msgs[1]["type"] == "flex"
+        assert [(b["action"]["label"], b["action"]["data"]) for b in _buttons(detail_msgs[1])] == [
+            ("興味あり", f"fb:20260608:morning:AI:{h}:good"),
+            ("興味なし", f"fb:20260608:morning:AI:{h}:bad"),
+        ]
+        assert [q["data"] for q in detail_msgs[1]["quick_reply"]] == [
+            f"explain:20260608:morning:AI:{it.rank}",
+            f"fb:20260608:morning:AI:{h}:good",
+            f"fb:20260608:morning:AI:{h}:bad",
+        ]
 
 
 def test_rate_links_stay_within_line_limits_on_heavy_days():
-    """重い日(約130〜160件)でも 5通・各通28000B を超えない。入りきる日は出た記事すべてに「評価する」が付き、
-    「評価する」のせいで省略が出る日は段を落として組み直す(省略は最も多く載る段と同じ件数。評価のために記事を削らない)。"""
-    # 入りきる日。重いマーケットは独立した2通目になるので、残り3通に収まる量(5ジャンル×10件)にする(旧: 32件でも全件入った)
-    g5 = _bulk(["AI", "株", "暗号資産", "テクノロジー", "ロボティクス"], 10, summary_len=100)
-    for grouped, expect_all in ((_heavy(), False), (g5, True)):
+    """重い日(約130件)でも 5通・各通28000B を超えず、一覧には「評価する」を出さずに最大件数を載せる。"""
+    g5 = _bulk(["株", "AI", "テクノロジー", "競合", "ビジネス"], 10, summary_len=100)
+    for grouped in (_heavy(), g5):
         _with_ids(grouped)
         specs = lc.digest_specs(grouped, slot="morning", digest_date=D, market=_HEAVY_MARKET,
                                 schedule=_HEAVY_SCHEDULE, now=NOW)
         _check_limits_and_coverage(grouped, specs)
-        shown = _check_accounting(grouped, specs)
+        _check_accounting(grouped, specs)
         rates = [d for car in _carousels(specs) for d in _rate_datas(car)]
-        if expect_all:
-            assert len(rates) == len(shown) == len(set(rates))
-            assert "評価する" in _texts(_carousels(specs))
-        else:
-            assert len(rates) < len(shown)  # 全行には付かない(付けると省略が増える)
+        assert rates == []
+        assert "評価する" not in _texts(_carousels(specs))
 
-        # マーケットが要点の下に入らない日は独立した2通目になり、ジャンルに使える通が1通減る
-        slots = lc.MAX_MESSAGES - (2 if specs[1].get("alt") == lc.MARKET_ALT else 1)
-
-        def count(level):
-            cars = lc._genre_carousels(grouped, D, "morning", NOW, slots, level)
-            return sum(e[1] for car in cars for e in car)
-        total = sum(len(v) for v in grouped.values())
-        counts = [count(lc.RATE_ALL), count(lc.RATE_TOP), count(lc.RATE_NONE)]
-        assert (counts[0] < max(counts)) is not expect_all  # 重い日は全行に評価を付けると載る件数が減る
-        assert _omitted(specs) == total - max(counts)  # 最も多く載る段と同じ省略件数
 
 def _top_scored(n: int):
-    """3ジャンル × n 件。先頭3件が big、big を除く先頭9件が注目(score >= 50)、残りがその他の見出し。"""
-    grouped = _with_ids(_bulk(["AI", "株", "暗号資産"], n, summary_len=60))
+    """3ジャンル × n 件。先頭3件が big、残りが small。"""
+    grouped = _with_ids(_bulk(["株", "AI", "テクノロジー"], n, summary_len=60))
     for items in grouped.values():
         for i, it in enumerate(items):
             it.score = 90 - i if i < 12 else 30
@@ -446,18 +445,9 @@ def _top_scored(n: int):
 
 
 def test_middle_rate_tier_keeps_rate_links_on_big_and_notable_when_it_omits_nothing_more():
-    """全行に評価を付けると省略が出るが、big と notable の行だけなら省略が増えない日は、
-    評価なしに落とさず big／notable の行だけに「評価する」を残す。"""
-    # 3ジャンル×36件(108件)。見出しだけの行は軽く、全件が入る上限は1ジャンル37件(111件)なので、その1つ手前
+    """一覧から「評価する」と「›」を外したことで 3柱×36件(108件)でも省略ゼロで収まり、
+    全記事の詳細から評価できる。"""
     grouped = _top_scored(36)
-    total = sum(len(v) for v in grouped.values())
-
-    def count(level):
-        cars = lc._genre_carousels(grouped, D, "morning", NOW, lc.MAX_MESSAGES - 1, level)
-        return sum(e[1] for car in cars for e in car)
-    assert count(lc.RATE_ALL) < count(lc.RATE_TOP) == count(lc.RATE_NONE) == total  # この日は中間段で全件載る
-
-    # 予定は要点の下に収まる量にする(場中の決算が100社を超える日はマーケットが独立して、ジャンルに使える通が1通減る)
     schedule = [e for e in _HEAVY_SCHEDULE if e.get("session") != "intraday"]
     specs = lc.digest_specs(grouped, slot="morning", digest_date=D, market=_HEAVY_MARKET,
                             schedule=schedule, now=NOW)
@@ -465,9 +455,8 @@ def test_middle_rate_tier_keeps_rate_links_on_big_and_notable_when_it_omits_noth
     _check_limits_and_coverage(grouped, specs)
     shown = _check_accounting(grouped, specs)
     assert _omitted(specs) == 0
-    rates = [d for car in _carousels(specs) for d in _rate_datas(car)]
-    assert len(rates) == len(set(rates)) == 3 * 12  # big 3 + notable 9 の各ジャンル12件だけ。その他の見出しには付かない
-    assert 0 < len(rates) < len(shown)
+    assert len(shown) == 3 * 36
+    assert [d for car in _carousels(specs) for d in _rate_datas(car)] == []
 
 
 # ---------------------------------------------------------------- webhook(グループの userId なし)

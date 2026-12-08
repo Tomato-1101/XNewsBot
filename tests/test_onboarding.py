@@ -45,7 +45,7 @@ def test_full_onboarding_flow(session, messenger):
 
     handle_event(session, messenger, ev("postback", data="genre_done"))
     sub = _sub(session)
-    assert sub.enabled_genres == ["AI", "株"]  # GENRE_KEYS 順
+    assert sub.enabled_genres == ["株", "AI"]  # ENABLED_KEYS 順
     assert sub.onboarding_step == "morning"
 
     # 朝の時刻を自由入力 → 夜の入力へ
@@ -68,6 +68,20 @@ def test_genre_toggle_off(session, messenger):
     handle_event(session, messenger, ev("postback", data="genre:AI"))
     handle_event(session, messenger, ev("postback", data="genre:AI"))  # もう一度で解除
     assert _sub(session).pending_genres == []
+
+
+def test_genre_toggle_normalizes_legacy_pending_keys(session, messenger):
+    """編集途中(pending)に旧キー(暗号資産・ミーム)が残っていても、トグル時に canonical に正規化して正しく外せる。"""
+    _onboard(session, messenger)
+    sub = _sub(session)
+    sub.onboarding_step = "genres"
+    sub.pending_genres = ["暗号資産", "ミーム"]
+    session.add(sub)
+    session.commit()
+
+    handle_event(session, messenger, ev("postback", data="genre:株"))
+    assert _sub(session).pending_genres == []
+    assert "現在の選択" not in messenger.last_reply[0]["text"]
 
 
 def test_genre_all_then_time_postback(session, messenger):
@@ -151,33 +165,28 @@ def test_mock_trigger_replies_sample_layout(session, messenger):
     assert len(specs) <= 5  # reply 上限内(警告文の分だけジャンルの通数を減らす)
     import json
     blob = json.dumps(specs, ensure_ascii=False)
-    # 全ジャンルがカードに出て、どのジャンルも省略されない。ジャンルは各ジャンルの一番上の1件の印で読む
-    # (色帯のヘッダーは廃止)。印は 英字の名前=そのまま・ほか=先頭1文字(仮想通貨=仮)
-    def badges(node) -> list[tuple[str, str]]:
-        if isinstance(node, dict):
-            if node.get("type") == "box" and node.get("width") == "20px" and node.get("backgroundColor"):
-                return [(node["contents"][0]["text"], node["backgroundColor"])]
-            return [b for v in node.values() for b in badges(v)]
-        if isinstance(node, list):
-            return [b for v in node for b in badges(v)]
-        return []
-
+    # 3本柱のジャンル見出し(色文字テキスト)が先頭に1回ずつ出て、20px四角バッジ・灰色札・注目/その他見出しは出ない
     from xnewsbot import line_client as lc
-    genres_shown = [b for s in specs[2:] for b in badges(s["contents"])]
-    expected = [(m, lc._genre_color(g)) for m, g in
-                [("AI", "AI"), ("株", "株"), ("仮", "暗号資産"), ("テ", "テクノロジー"), ("ロ", "ロボティクス")]]
-    assert set(expected) <= set(genres_shown)
-    assert len(genres_shown) == len(set(genres_shown))  # 印はジャンルごとに1つだけ(2件目以降には付かない)
+    headings = [
+        (c["text"], c["color"])
+        for s in specs[2:]
+        for sec in s["contents"]["body"]["contents"] if sec.get("type") == "box"
+        for c in sec["contents"][0]["contents"][:1] if c.get("type") == "text"
+    ]
+    expected = [(lc._genre_label(g), lc._genre_color(g)) for g in ("株", "AI", "テクノロジー")]
+    assert headings == expected
+    assert '"width": "20px"' not in blob
+    assert '"backgroundColor": "#F5F6F8"' not in blob
     assert "件は省略" not in blob and "特大" not in blob
     assert "市況（前日終値）" in blob  # 架空の市況も出る
     assert "RPA" not in blob          # 配信ジャンルから廃止済み
     # 目次は出さない(1通目に「目次」も「→ k通目」も無い)。ジャンルは警告文・要点の次の3通目から始まる
     assert "目次" not in blob and "通目" not in blob
-    assert specs[2]["type"] == "flex" and genres_shown[0] in expected
+    assert specs[2]["type"] == "flex"
 
 
 def test_mock_reply_shows_schedule_crypto_and_summaries(session, messenger):
-    """モック返信(テスト)に今日の予定・仮想通貨の市況が出て、小ニュースは見出しだけ(要約なし)で、5メッセージ以内。"""
+    """モック返信(テスト)に今日の予定・仮想通貨の市況が出て、B1(新聞風: 灰色札/注目見出し/›/評価する/通常の残り使用量なし)で5メッセージ以内。"""
     import json
 
     from xnewsbot import mockdata
@@ -194,23 +203,23 @@ def test_mock_reply_shows_schedule_crypto_and_summaries(session, messenger):
     assert "▲ +14.8%" in summary and "▼ -8.6%" in summary
     assert "$118,235" in summary and "仮想通貨は直近値・24時間比" in summary
     assert "評価は一般的な傾向で、投資助言ではありません" in summary
-    assert "残り使用量" in summary
-    assert "X（ニュース取得）  残り 3,040,677クレジット（約$30.41）・あと約308日／今回 9,870" in summary
-    assert "LINE（配信）  今月 残り 152/200通・あと約50回／今回 3通" in summary
+    # 残り使用量は警告時だけ出すため、十分な残高のモックでは出さない
+    assert "残り使用量" not in summary
     cards = json.dumps(specs[2:], ensure_ascii=False)
-    assert '"注目"' in cards and '"その他の見出し"' in cards
-    # 注目(score >= 50)の小ニュースは見出しだけが一覧に出て、要約は出さない(タップで詳細を開く)
-    small = next(r for r in mockdata._MOCK if r[1] == "small" and r[0] == "AI" and r[2] >= 50)
+    assert '"注目"' not in cards and '"その他の見出し"' not in cards
+    # 一覧は全件見出しのみで要約は出さない(タップで詳細を開く)
+    small = next(r for r in mockdata._MOCK if r[1] == "small" and r[0] == "AI")
     assert small[3] in cards and small[4] not in cards
-    assert '"text": "›"' in cards and "詳細を読む" not in cards and "元記事" not in cards
+    assert '"text": "›"' not in cards and "評価する" not in cards and "詳細を読む" not in cards and "元記事" not in cards
 
 
 def test_help_mentions_schedule_and_new_genres(session, messenger):
     _onboard(session, messenger)
     handle_event(session, messenger, ev("message", text="ヘルプ"))
     text = messenger.last_reply[0]["text"]
-    assert "今日の予定" in text and "仮想通貨" in text and "ロボティクス" in text
-    assert "見出しのみ" not in text  # 小ニュースにも要約が付いた
+    assert "今日の予定" in text and "マーケット" in text and "実用AI" in text and "テック・ロボ" in text
+    assert "残り使用量" not in text
+    assert "見出しのみ" not in text
 
 
 def test_group_command_responds_but_chatter_ignored(session, messenger):

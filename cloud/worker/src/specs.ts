@@ -1,6 +1,8 @@
 // xnewsbot/line_client.py の spec 生成のうち webhook が使う分の移植。
 // 出力が Python と完全に一致することを golden/golden.json で確かめている(test/golden.test.ts)。
-import { GENRE_LABELS, SELECTABLE_KEYS, genreLabel, isGenre } from "./genres";
+import {
+  GENRE_LABELS, SELECTABLE_KEYS, canonicalGenre, genreLabel, resolveEnabledGenres,
+} from "./genres";
 
 export interface QuickReply {
   label: string;
@@ -15,6 +17,7 @@ export interface FlexSpec {
   type: "flex";
   alt: string;
   contents: unknown;
+  quick_reply?: QuickReply[] | null;
 }
 export type Spec = TextSpec | FlexSpec;
 
@@ -52,6 +55,7 @@ const QUICK_REPLY_MAX = 13;
 const ALT_MAX_CHARS = 400;
 const DETAIL_MAX_CHARS = 4800;
 const TITLE_COLOR = "#111111";
+const SUB_COLOR = "#888888";
 const META_COLOR = "#999999";
 const FEEDBACK_NOTE = "今後の配信の選び方に反映します";
 export const SLOT_LABEL: Record<string, string> = { morning: "朝", evening: "夜" };
@@ -83,9 +87,13 @@ export function qr(label: string, data: string): QuickReply {
 }
 
 export function genreSelectSpec(selected: string[]): TextSpec {
-  const sel = selected.filter(isGenre);
+  const sel: string[] = [];
+  for (const g of selected) {
+    const t = canonicalGenre(g);
+    if (SELECTABLE_KEYS.includes(t) && !sel.includes(t)) sel.push(t);
+  }
   const head = sel.length
-    ? "受け取るジャンルを選んでください(複数可)。\n現在の選択: " + sel.join(" / ")
+    ? "受け取るジャンルを選んでください(複数可)。\n現在の選択: " + sel.map(genreLabel).join(" / ")
     : "受け取るジャンルを選んでください(複数可)。タップで追加できます。";
   const toggles = SELECTABLE_KEYS.map((key) =>
     qr(`${sel.includes(key) ? "✓" : "＋"}${GENRE_LABELS[key]}`, `genre:${key}`),
@@ -123,7 +131,8 @@ export function menuSpec(text = "メニュー"): TextSpec {
 }
 
 export function settingsSummaryText(sub: Sub): string {
-  const g = sub.enabled_genres.length ? sub.enabled_genres.join(" / ") : "(未設定)";
+  const resolved = resolveEnabledGenres(sub.enabled_genres);
+  const g = resolved.length ? resolved.map(genreLabel).join(" / ") : "(未設定)";
   const m = sub.morning_enabled ? `${pad2(sub.morning_hour)}:${pad2(sub.morning_minute)}` : "オフ";
   const e = sub.evening_enabled ? `${pad2(sub.evening_hour)}:${pad2(sub.evening_minute)}` : "オフ";
   return `現在の設定\n・ジャンル: ${g}\n・朝の配信: ${m}\n・夜の配信: ${e}`;
@@ -199,13 +208,48 @@ export function feedbackSpec(title: string, key: string): FlexSpec {
   return { type: "flex", alt: cut(`この記事の評価: ${title}`, ALT_MAX_CHARS), contents: bubble };
 }
 
+export function detailFeedbackSpec(title: string, key: string, quickReply: QuickReply[] | null = null): FlexSpec {
+  const button = (label: string, verdict: string) => ({
+    type: "button", style: "secondary", height: "sm", flex: 1,
+    action: { type: "postback", label, data: `fb:${key}:${verdict}` },
+  });
+  const chars = Array.from(title);
+  const shortTitle = chars.length > 60 ? chars.slice(0, 60).join("") + "…" : title;
+  const bodyContents: unknown[] = [
+    { type: "text", text: `この記事の評価・${FEEDBACK_NOTE}`, size: "xxs", color: META_COLOR, wrap: true },
+  ];
+  if (shortTitle) {
+    bodyContents.push({ type: "text", text: shortTitle, size: "xs", color: SUB_COLOR, maxLines: 1, margin: "xs" });
+  }
+  bodyContents.push({
+    type: "box", layout: "horizontal", spacing: "sm", margin: "sm",
+    contents: [button("興味あり", "good"), button("興味なし", "bad")],
+  });
+  const bubble = {
+    type: "bubble", size: "kilo",
+    body: { type: "box", layout: "vertical", paddingAll: "14px", contents: bodyContents },
+  };
+  const spec: FlexSpec = { type: "flex", alt: cut(`この記事の評価: ${title}`, ALT_MAX_CHARS), contents: bubble };
+  if (quickReply?.length) spec.quick_reply = quickReply;
+  return spec;
+}
+
+export async function detailSpecs(item: Item, payload: string | null = null): Promise<Spec[]> {
+  const base = await detailSpec(item, payload);
+  const key = payload ?? String(item.id);
+  const parts = key.split(":");
+  if (parts.length !== 4) return [base];
+  const fbKey = [...parts.slice(0, 3), await titleHash(item.title)].join(":");
+  return [textSpec(base.text), detailFeedbackSpec(item.title, fbKey, base.quick_reply)];
+}
+
 export function helpSpec(): TextSpec {
   return textSpec(
     "【XNewsBotの使い方】\n" +
-      "毎日、設定した時間に X(Twitter)から集めたニュースをお届けします。\n" +
-      "・1通目: 今日の要点・市況（仮想通貨を含む）・今日の予定（経済指標や決算など）・残り使用量\n" +
-      "・2通目から: ジャンルごとのニュースの見出し。見出しをタップすると解説が出ます\n" +
-      "・ジャンルは「仮想通貨」「ロボティクス」なども選べます\n\n" +
+      "毎日、設定した時間に X(Twitter)やニュースから集めた記事をお届けします。\n" +
+      "・1通目: 今日の要点・市況（仮想通貨を含む）・今日の予定（経済指標や決算など）\n" +
+      "・2通目から: ジャンルごとのニュース見出し（重要=太字／通常=細字）。見出しをタップすると詳細・評価・AI解説が出ます\n" +
+      "・3本柱は「マーケット」「実用AI」「テック・ロボ」です\n\n" +
       "「メニュー」と送ると、ジャンルや朝/夜の時刻をいつでも変更できます。",
     menuQuickReply(),
   );
@@ -217,17 +261,16 @@ export function lineText(title: string, text: string): string {
 
 /** spec → LINE Messaging API のメッセージ(line_client._spec_to_message と同じ形)。 */
 export function toMessage(spec: Spec): Record<string, unknown> {
-  if (spec.type === "text") {
-    const msg: Record<string, unknown> = { type: "text", text: spec.text };
-    if (spec.quick_reply?.length) {
-      msg.quickReply = {
-        items: spec.quick_reply.map((q) => ({
-          type: "action",
-          action: { type: "postback", label: q.label, data: q.data, displayText: q.label },
-        })),
-      };
-    }
-    return msg;
+  const msg: Record<string, unknown> = spec.type === "text"
+    ? { type: "text", text: spec.text }
+    : { type: "flex", altText: spec.alt, contents: spec.contents };
+  if (spec.quick_reply?.length) {
+    msg.quickReply = {
+      items: spec.quick_reply.map((q) => ({
+        type: "action",
+        action: { type: "postback", label: q.label, data: q.data, displayText: q.label },
+      })),
+    };
   }
-  return { type: "flex", altText: spec.alt, contents: spec.contents };
+  return msg;
 }

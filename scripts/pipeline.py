@@ -39,7 +39,8 @@ from xnewsbot import line_client as lc  # noqa: E402
 from xnewsbot.config import get_settings  # noqa: E402
 from xnewsbot.curator import parse_curated  # noqa: E402
 from xnewsbot.db import get_session, init_db  # noqa: E402
-from xnewsbot.genres import ALWAYS_KEYS, GENRE_KEYS, is_valid_genre, is_watch, keywords  # noqa: E402
+from xnewsbot.genres import (ALWAYS_KEYS, ENABLED_KEYS, GENRE_KEYS, is_valid_genre, is_watch,  # noqa: E402
+                             keywords, merged_sources, resolve_enabled_genres)
 from xnewsbot.genres import feeds, keywords_en, news_max, trend_sources, x_queries  # noqa: E402
 from xnewsbot.genres import context_text, dedupe_days, is_recap_day  # noqa: E402
 from xnewsbot.models import SLOTS, Subscriber  # noqa: E402
@@ -91,10 +92,10 @@ X_MIN_GENERAL = 30
 # ニュース候補の上限(Google ニュース日本語+英語+直取り RSS を重複除去した後)。
 # genres.toml の news_max があればそちらを使う(媒体の多い AI・話題は 60)。
 NEWS_PER_GENRE = 40
-GN_JA_MAX = 10      # Google ニュース日本語の上限(以前は ja を先に詰めて英語が押し出されていた)
+GN_JA_MAX = 12      # Google ニュース日本語の上限(日本株・国内ニュース枠を厚めに確保)
 GN_EN_MAX = 8       # Google ニュース英語の上限(日本語とは別枠)
 FEED_MAX = 8        # 直取り RSS 1本あたりの上限(1媒体で枠を埋めない)
-GN_QUERY_TERMS = 6  # Google ニュース検索に使う先頭キーワード数(長すぎるクエリはヒットが痩せる)
+GN_QUERY_TERMS = 8  # Google ニュース検索に使う先頭キーワード数(3本柱のサブ領域を網羅)
 # Yahoo!ファイナンスの銘柄ページ(「トヨタ(株)【7203】：株価・株式情報」)はニュースではない。
 # 株ジャンルの Google ニュース枠の大半(15件中10件)を占めていたので見出しで落とす。
 # 指数ページ(「日経平均株価の指数情報・推移」)も同じく中身が無い。
@@ -246,10 +247,16 @@ def _recent_titles(genres: list[str], day: date) -> dict[str, list[str]]:
 
     日をまたいだ再掲(14日で約8%、同じ話題が6日連続も)を避けるため、キュレーションに渡して
     「新しい進展がある続報だけ」にさせる。読めなくても収集は続ける(再掲判定なしになるだけ)。
+    統合先ジャンルは、統合された旧ジャンル(merged_sources)の過去見出しも合流させる。
     """
     out: dict[str, list[str]] = {g: [] for g in genres}
     # dedupe_days のあるジャンル(同じ話を二度出さないジャンル)だけ、その日数分まで広げる
     span = {g: dedupe_days(g) or RECENT_DAYS for g in genres}
+    src_to_dest: dict[str, str] = {}
+    for g in genres:
+        for src in merged_sources(g):
+            src_to_dest.setdefault(src, g)
+    query_genres = list(src_to_dest)
     try:
         init_db()
         with get_session() as session:
@@ -258,7 +265,7 @@ def _recent_titles(genres: list[str], day: date) -> dict[str, list[str]]:
                 .join(NewsItem, NewsItem.genre_digest_id == GenreDigest.id)
                 .where(GenreDigest.digest_date >= day - timedelta(days=max(span.values(), default=RECENT_DAYS)))
                 .where(GenreDigest.digest_date <= day - timedelta(days=1))
-                .where(GenreDigest.genre.in_(genres))
+                .where(GenreDigest.genre.in_(query_genres))
                 .order_by(GenreDigest.digest_date.desc(), NewsItem.rank)
             ).all()
     except Exception as e:
@@ -266,8 +273,9 @@ def _recent_titles(genres: list[str], day: date) -> dict[str, list[str]]:
               file=sys.stderr)
         return out
     for g, title, d in rows:
-        if title and title not in out[g] and d >= day - timedelta(days=span[g]):
-            out[g].append(title)
+        dest = src_to_dest.get(g)
+        if dest and title and title not in out[dest] and d >= day - timedelta(days=span[dest]):
+            out[dest].append(title)
     return out
 
 
@@ -435,31 +443,31 @@ def _dump_raw(out: dict) -> str:
 
 
 def _due_genres(settings) -> list[str]:
-    """オンボーディング済み購読者の有効ジャンルの和集合(表示順)。"""
+    """オンボーディング済み購読者の有効ジャンルの和集合(解決済み・表示順)。"""
     init_db()
-    seen: set[str] = set()
+    seen: list[str] = []
     with get_session() as session:
         subs = session.exec(select(Subscriber).where(Subscriber.is_onboarded == True)).all()  # noqa: E712
         for s in subs:
-            seen.update(s.enabled_genres)
-    return [g for g in GENRE_KEYS if g in seen]
+            seen.extend(s.enabled_genres)
+    return resolve_enabled_genres(seen)
 
 
 def _user_genres(settings, line_user_id: str) -> list[str]:
-    """指定ユーザーの有効ジャンル(表示順)。"""
+    """指定ユーザーの有効ジャンル(解決済み・表示順)。"""
     init_db()
     with get_session() as session:
         sub = session.exec(
             select(Subscriber).where(Subscriber.line_user_id == line_user_id)
         ).first()
-        seen = set(sub.enabled_genres) if sub else set()
-    return [g for g in GENRE_KEYS if g in seen]
+        seen = list(sub.enabled_genres) if sub else []
+    return resolve_enabled_genres(seen)
 
 
 def _with_always(genres: list[str]) -> list[str]:
-    """常時ジャンル(genres.toml の selectable=false。2026-10-02 時点で該当なし)を必ず含めた表示順のリストにする。"""
+    """常時ジャンル(genres.toml の selectable=false。現在は該当なし)を必ず含めた表示順のリストにする。"""
     chosen = set(genres) | set(ALWAYS_KEYS)
-    return [g for g in GENRE_KEYS if g in chosen]
+    return [g for g in ENABLED_KEYS if g in chosen]
 
 
 def cmd_collect(args) -> None:
@@ -662,11 +670,10 @@ def _advance_watch_state(raw: dict, cur_genres: dict, local_date: date) -> None:
 # (組をまたぐ同じ出来事は1件にまとめられない)。
 # 監視アカウントのジャンル(watch=true)はここに入れない。登録アカウントが増えても他のジャンルの
 # キュレーションを圧迫しないよう、候補があれば raw の大きさに関わらず必ず独立した組にする(split_raw)。
-# 2026-11-20 話題・論文を廃止し、ロボティクス・競合を追加。
+# 2026-12-08 3本柱(マーケット=株 / 実用AI=AI / テック・ロボ=テクノロジー)＋競合。
 # 競合は AI と同じ組: AI 教育・AI コミュニティの話で、同じ出来事が AI の候補にも出やすい。
-# ロボティクスはテクノロジーと同じ組: ロボットは 11-20 までテクノロジーの範囲で、同じ記事が両方の候補に出やすい。
-# 株・暗号資産は、いちばん候補の多い AI の組を軽くするためテクノロジー側に置く。
-CURATE_GROUPS = [["AI", "競合"], ["株", "暗号資産", "テクノロジー", "ロボティクス"]]
+# マーケット(株)とテック・ロボ(テクノロジー)をもう1組にする(raw が 300KB 未満なら1セッションで横断処理)。
+CURATE_GROUPS = [["AI", "競合"], ["株", "テクノロジー"]]
 # raw がこれ未満なら分割しない。1セッションで読み切れる大きさなら、組をまたぐ重複を避けられる
 # 1セッションの方がよい(288KB では問題なく、489KB で文脈があふれ自動圧縮が走った。2026-10-02 実測)。
 SPLIT_MIN_BYTES = 300_000
@@ -774,7 +781,7 @@ def cmd_push(args) -> None:
             failed = 0
             for sub in subs:
                 now_local = datetime.now(ZoneInfo(sub.tz))
-                if not sub.enabled_genres or not sub.slot_enabled(default_slot):
+                if not resolve_enabled_genres(sub.enabled_genres) or not sub.slot_enabled(default_slot):
                     continue
                 if sub.last_on(default_slot) == now_local.date():
                     continue
@@ -816,7 +823,7 @@ def cmd_pending(args) -> None:
         pending = [
             sub.line_user_id
             for sub in subs
-            if sub.enabled_genres
+            if resolve_enabled_genres(sub.enabled_genres)
             and sub.slot_enabled(slot)
             and sub.last_on(slot) != datetime.now(ZoneInfo(sub.tz)).date()
         ]
@@ -841,7 +848,7 @@ def cmd_alert(args) -> None:
         subs = session.exec(
             select(Subscriber).where(Subscriber.is_onboarded == True)  # noqa: E712
         ).all()
-        targets = [sub.line_user_id for sub in subs if sub.enabled_genres]
+        targets = [sub.line_user_id for sub in subs if resolve_enabled_genres(sub.enabled_genres)]
     if not targets:
         print("アラート対象なし", file=sys.stderr)
         sys.exit(EXIT_NO_TARGET)

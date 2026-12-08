@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import golden from "../golden/golden.json";
 import { parseTime } from "../src/events";
-import { GENRE_KEYS, GENRE_LABELS, SELECTABLE_KEYS } from "../src/genres";
+import { ALIASES, ENABLED_KEYS, GENRE_KEYS, GENRE_LABELS, SELECTABLE_KEYS } from "../src/genres";
 import * as s from "../src/specs";
 
 const item = (a: any): s.Item => ({ genre_digest_id: 1, ...a });
@@ -20,7 +20,9 @@ const FUNCS: Record<string, (a: any) => unknown> = {
   _tag_labels: (a) => s.tagLabels(item(a.item)),
   _tag_text: (a) => s.tagText(item(a.item)),
   detail_spec: (a) => s.detailSpec(item(a.item), a.payload),
+  detail_specs: (a) => s.detailSpecs(item(a.item), a.payload),
   feedback_quick_reply: (a) => s.feedbackQuickReply(a.key),
+  detail_feedback_spec: (a) => s.detailFeedbackSpec(a.title, a.key, a.quick_reply),
   feedback_spec: (a) => s.feedbackSpec(a.title, a.key),
   title_hash: (a) => s.titleHash(a.title),
   line_text: (a) => s.lineText(a.title, a.text),
@@ -30,7 +32,10 @@ const FUNCS: Record<string, (a: any) => unknown> = {
 
 describe("Python の出力との一致", () => {
   it("同梱した genres が genres.toml(Python の読み方)と同じ", () => {
-    expect({ keys: GENRE_KEYS, labels: GENRE_LABELS, selectable: SELECTABLE_KEYS }).toStrictEqual(golden.genres);
+    expect({
+      keys: GENRE_KEYS, enabled: ENABLED_KEYS, labels: GENRE_LABELS,
+      selectable: SELECTABLE_KEYS, aliases: ALIASES,
+    }).toStrictEqual(golden.genres);
   });
 
   it("golden の全関数に対応する TS がある", () => {

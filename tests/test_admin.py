@@ -573,3 +573,22 @@ def test_watch_rejects_duplicate_and_invalid(wired):
 
 def test_bundled_genres_toml_with_watch_genre_is_valid():
     stores.validate_genres_toml(stores.GENRES_FILE.read_text(encoding="utf-8"))
+
+
+def test_news_page_renders_genre_with_zero_big_items(wired):
+    """重要(big)が0件で通常(small)のみのジャンルでも管理画面の新聞ページが落ちずに描画される。"""
+    gd = GenreDigest(digest_date=date(2026, 12, 8), slot="morning", genre="テクノロジー")
+    wired.session.add(gd)
+    wired.session.commit()
+    wired.session.refresh(gd)
+    wired.session.add(NewsItem(
+        genre_digest_id=gd.id, genre="テクノロジー", rank=1,
+        title="通常のテック記事見出し", summary="要約", score=65, tier="small",
+        source_urls=["https://example.com/tech1"],
+    ))
+    wired.session.commit()
+    with TestClient(app) as c:
+        r = c.get("/?date_str=2026-12-08&slot=morning", auth=AUTH)
+        assert r.status_code == 200
+        assert "テック・ロボ" in r.text
+        assert "通常のテック記事見出し" in r.text

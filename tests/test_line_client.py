@@ -114,19 +114,24 @@ def _cards(specs: list[dict]) -> list[tuple[int, dict]]:
     return [(no, b) for no, s in enumerate(gs, len(specs) - len(gs) + 1) for b in _unstack(s["contents"])]
 
 
-def _badges(node) -> list[tuple[str, str]]:
-    """カード内のジャンルの印(ジャンル色の20px四角+白い文字)を、(文字, 背景色) で出てくる順に取り出す。
-    印が付くのは各ジャンルの一番上の1件だけ(色帯のヘッダーは廃止)。"""
+def _headings(node) -> list[tuple[str, str]]:
+    """カード内のジャンル見出し(先頭の左寄せ色文字 xs/bold + 次要素が separator)を (文字, 色) で順に返す。
+    B1: 色帯ヘッダーも 20px 四角バッジも使わず、ジャンルの最初のページ先頭に色文字テキスト1行＋細線1本だけ。"""
     out: list[tuple[str, str]] = []
     if isinstance(node, dict):
-        if node.get("type") == "box" and node.get("width") == "20px" and node.get("backgroundColor"):
-            out.append((node["contents"][0]["text"], node["backgroundColor"]))
-        else:
-            for v in node.values():
-                out += _badges(v)
-    elif isinstance(node, list):
-        for v in node:
-            out += _badges(v)
+        if node.get("type") == "bubble" and isinstance(node.get("body"), dict):
+            for c in _unstack(node):
+                body = c["body"]["contents"]
+                if (len(body) >= 2 and body[0].get("type") == "text"
+                        and body[0].get("size") == "xs" and body[0].get("weight") == "bold"
+                        and body[1].get("type") == "separator"):
+                    out.append((body[0]["text"], body[0]["color"]))
+        elif "body" in node and isinstance(node["body"], dict):
+            body = node["body"]["contents"]
+            if (len(body) >= 2 and body[0].get("type") == "text"
+                    and body[0].get("size") == "xs" and body[0].get("weight") == "bold"
+                    and body[1].get("type") == "separator"):
+                out.append((body[0]["text"], body[0]["color"]))
     return out
 
 
@@ -157,32 +162,36 @@ def _where(specs: list[dict]) -> dict[str, list[int]]:
 
 
 def test_digest_specs_summary_then_genre_cards():
-    # _small は score 40(< 50)なので、株の1件目は大きいニュースに上がり、2件目は「その他の見出し」
+    # B1: 灰色札・注目/その他小見出し・20pxバッジ・›・評価する・通常時の残り使用量なし。
+    # big 0件の株も強制昇格しない。
     grouped = {"ロボティクス": [], "AI": [_big()], "株": [_small(0), _small(1)]}
-    specs = lc.digest_specs(grouped, slot="morning", digest_date=D, now=NOW)
+    specs = lc.digest_specs(grouped, slot="morning", digest_date=D, now=NOW,
+                            x_usage={"used": 9870, "remaining": 3_040_677})
     assert [s["type"] for s in specs] == ["flex", "flex", "flex"]  # 要点 + 1ジャンル1通
     summary = specs[0]["contents"]
     assert summary["type"] == "bubble" and summary["size"] == "giga"  # マーケットが無い日は1枚
     texts = _texts(summary)
-    # 1通目は 見出し → 計N件 → 今日の要点。目次(ジャンルごとの件数と「→ k通目」)は出さない
+    # 1通目は 見出し → 計N件 → 今日の要点。目次も通常の残り使用量も出さない
     assert texts[:3] == ["6月8日(月) 朝のニュース", "計3件", "今日の要点"]
     assert "目次" not in texts and not any(t.startswith("→") for t in texts)
+    assert "残り使用量" not in texts
     assert lc.MARKET_HINT not in texts
-    assert _where(specs) == {"AI": [2], "株": [3]}  # 0件のジャンルは通を作らない
+    assert _where(specs) == {"実用AI": [2], "マーケット": [3]}  # 0件のジャンルは通を作らない
 
     ai, st = specs[1]["contents"], specs[2]["contents"]
     assert ai["type"] == st["type"] == "bubble"  # カルーセルでなく縦に長い1枚
     ai_cards, st_cards = _unstack(ai), _unstack(st)
-    # 色帯のヘッダー(ジャンル名・「N件」)は無い。ジャンルの一番上の1件にだけジャンル色の印が付く
+    # 色帯ヘッダーも 20px バッジも無い。先頭に小さな色文字のジャンル見出し＋細線1本だけ
     assert "header" not in ai and "header" not in st
     assert not any(re.search(r"\d+件", t) for t in _texts(ai) + _texts(st))
-    assert [(_genre(b), _count(b)) for b in ai_cards + st_cards] == [("AI", 1), ("株", 2)]
-    assert _badges(ai_cards[0]) == [("AI", "#4F46E5")]        # 英字の名前はそのまま2文字まで
-    assert _badges(st_cards[0]) == [("株", "#0F766E")]        # 2件あっても印は先頭の1件だけ
-    assert specs[1]["alt"] == "AI 1件｜大きな出来事"
-    assert specs[2]["alt"] == "株 2件｜小さな話題0"
+    assert [(_genre(b), _count(b)) for b in ai_cards + st_cards] == [("実用AI", 1), ("マーケット", 2)]
+    assert _headings(ai_cards[0]) == [("実用AI", "#4F46E5")]
+    assert _headings(st_cards[0]) == [("マーケット", "#0F766E")]
+    assert specs[1]["alt"] == "実用AI 1件｜大きな出来事"
+    assert specs[2]["alt"] == "マーケット 2件｜小さな話題0"
     stock = _texts(st_cards[0]["body"])
-    assert stock.index("小さな話題0") < stock.index("その他の見出し") < stock.index("小さな話題1")
+    assert "注目" not in stock and "その他の見出し" not in stock
+    assert stock.index("マーケット") < stock.index("小さな話題0") < stock.index("小さな話題1")
 
 
 def test_heading_same_without_greeting_and_evening_word():
@@ -210,7 +219,7 @@ def test_points_order_big_by_score_then_small():
             if c.get("type") == "box" and c.get("action")]
     assert rows[0]["contents"][0] == {"type": "text", "text": "1", "size": "sm", "weight": "bold",
                                       "color": "#0F766E", "flex": 0}
-    assert rows[4]["contents"][1]["contents"][0]["text"] == "AI"  # small は AI(90)が株・テック(60)より上
+    assert rows[4]["contents"][1]["contents"][0]["text"] == "実用AI"  # small は AI(90)が株・テック(60)より上
 
 
 def test_points_exclude_paper_genre_even_when_filling_with_small():
@@ -512,9 +521,9 @@ def test_new_genre_colors_use_genre_label():
     grouped = {"暗号資産": [_big("暗号資産")], "ロボティクス": [_big("ロボティクス")]}
     specs = lc.digest_specs(grouped, slot="morning", digest_date=D, now=NOW)
     cards = [b for _no, b in _cards(specs)]
-    # 札の色は GENRE_COLORS、1文字は表示名の先頭(暗号資産の表示名は仮想通貨なので「仮」)
-    assert [_badges(b) for b in cards] == [[("仮", "#B45309")], [("ロ", "#6D28D9")]]
-    assert lc._genre_label("暗号資産") == "仮想通貨" and lc._genre_mark("暗号資産") == "仮"
+    # 過去記事でもラベルと色が保たれる(暗号資産の表示名は仮想通貨)
+    assert [_headings(b) for b in cards] == [[("仮想通貨", "#B45309")], [("ロボティクス", "#6D28D9")]]
+    assert lc._genre_label("暗号資産") == "仮想通貨"
 
 
 def test_removed_genre_past_items_render_with_other_color():
@@ -525,7 +534,7 @@ def test_removed_genre_past_items_render_with_other_color():
     specs = lc.digest_specs(grouped, slot="morning", digest_date=D, now=NOW)
     _check_limits_and_coverage(grouped, specs)
     card = _unstack(specs[1]["contents"])[0]
-    assert _badges(card) == [("特", lc.OTHER_COLOR)] and _count(card) == 1
+    assert _headings(card) == [("特大", lc.OTHER_COLOR)] and _count(card) == 1
     assert "detail:20260608:morning:特大:0" in _bubble_datas(card)
     assert lc.detail_spec(grouped["特大"][0])["text"].startswith("【特大】過去の特大")
 
@@ -538,8 +547,7 @@ def test_digest_specs_empty():
 # ---- ジャンルごとのカード ----
 
 def test_big_block_is_title_only_with_meta_and_detail_tap():
-    # 大きいニュースは 見出し+出典/時刻+「›」だけ(要約・[詳細を読む]・[元記事] は出さない)。
-    # 札全体のタップが詳細 postback。元記事の URL は詳細(タップ後)の出典に残る
+    # B1: 重要(big)も白背景フラット行(灰色札なし・›なし・評価するなし)。太字の見出し(2行まで)+出典・時刻だけ。
     item = _big()
     item.id = 42
     item.source_tweets = [
@@ -554,17 +562,18 @@ def test_big_block_is_title_only_with_meta_and_detail_tap():
     specs = lc.digest_specs({"AI": [item]}, greeting=False, now=NOW)
     bubble = _unstack(specs[1]["contents"])[0]
     texts = _texts(bubble["body"])
-    assert texts == ["AI", "大きな出来事", "日経・Bloomberg ほか2件・3時間前", "›"]  # 先頭はジャンルの印
-    assert _badges(bubble) == [("AI", "#4F46E5")]
+    assert texts == ["実用AI", "大きな出来事", "日経・Bloomberg ほか2件・3時間前"]
+    assert _headings(bubble) == [("実用AI", "#4F46E5")]
     assert "重要な要約" not in texts and "詳細を読む" not in texts and "元記事" not in texts
+    assert "›" not in texts and "評価する" not in texts
     acts = _actions(bubble["body"])
     detail = {"type": "postback", "data": "detail:42", "displayText": "詳細: 大きな出来事"}
-    assert acts == [detail]            # タップは札全体の1か所だけ。uri(元記事)リンクは無い
-    card = bubble["body"]["contents"][0]
-    assert card["action"] == detail and card["backgroundColor"] == lc.BIG_BG
-    # 左端の4pxの色帯は廃止。ジャンルの先頭の1件だけ、行の左端に印が付く
-    row = card["contents"][0]
-    assert row["contents"][0]["width"] == "20px" and row["contents"][0]["backgroundColor"] == "#4F46E5"
+    assert acts == [detail]
+    row = [c for c in bubble["body"]["contents"] if c.get("action")][0]
+    assert row["action"] == detail and "backgroundColor" not in row  # 灰色札なし
+    title = row["contents"][0]
+    assert (title["size"], title["weight"], title["color"], title["maxLines"]) == ("sm", "bold", lc.TITLE_COLOR, 2)
+    assert '"width": "20px"' not in json.dumps(bubble)
     assert '"width": "4px"' not in json.dumps(bubble)
     detail_text = lc.detail_spec(item)["text"]
     assert "重要な要約" in detail_text and "https://a/1" in detail_text  # 要約・出典 URL は詳細側にある
@@ -578,8 +587,8 @@ def test_small_rows_listed_with_label_and_meta():
     specs = lc.digest_specs({"株": [big, s0, s1]}, slot="morning", digest_date=D, now=NOW)
     assert len(specs) == 2
     bubble = _unstack(specs[1]["contents"])[0]
-    assert _genre(bubble) == "株" and _count(bubble) == 3
-    assert _badges(bubble) == [("株", "#0F766E")]  # 印は先頭の big の1行だけ。その他の見出しの行には付かない
+    assert _genre(bubble) == "マーケット" and _count(bubble) == 3
+    assert _headings(bubble) == [("マーケット", "#0F766E")]
     body = bubble["body"]["contents"]
     assert "@v・2日前" in _texts(body)
     rows = [c for c in body if c.get("type") == "box" and c.get("action")]
@@ -587,22 +596,21 @@ def test_small_rows_listed_with_label_and_meta():
     assert big_row["action"]["data"] == "detail:20260608:morning:株:0"
     assert [c["action"]["data"] for c in smalls] == ["detail:20260608:morning:株:1",
                                                     "detail:20260608:morning:株:2"]
-    assert all(_texts(c)[-1] == "›" for c in rows) and "小要約" not in _texts(body)  # 要約は出さず「›」
-    assert _badges(big_row) == [("株", "#0F766E")] and all(not _badges(c) for c in smalls)
-    # 大きいニュース → 小見出し「その他の見出し」 → 見出しの行
-    heading = next(i for i, c in enumerate(body) if c.get("text") == "その他の見出し")
-    assert body[heading - 1]["type"] == "separator" and body[heading]["size"] == "xs"
-    assert body.index(smalls[0]) == heading + 1
-    # small 1件だけのジャンルはそれが大きいニュースに上がる(小見出しは出ない)
+    assert "›" not in _texts(body) and "評価する" not in _texts(body) and "小要約" not in _texts(body)
+    assert "注目" not in _texts(body) and "その他の見出し" not in _texts(body)
+    # 重要(big)=太字、通常(small)=細字。境目だけ濃い細線(TIER_RULE_COLOR)が入る
+    assert big_row["contents"][0].get("weight") == "bold"
+    assert all("weight" not in r["contents"][0] for r in smalls)
+    assert body[body.index(smalls[0]) - 1] == {"type": "separator", "margin": "md", "color": lc.TIER_RULE_COLOR}
+    # small 1件だけのジャンルは強制的に big に上げず細字のまま
     only_small = lc.digest_specs({"株": [_small(0)]}, slot="morning", digest_date=D, now=NOW)
     assert len(only_small) == 2
-    texts = _texts(only_small[1]["contents"])
-    assert "小さな話題0" in texts and "›" in texts and "その他の見出し" not in texts
-    assert "詳細を読む" not in texts and "小要約" not in texts
+    only_row = [c for c in _unstack(only_small[1]["contents"])[0]["body"]["contents"] if c.get("action")][0]
+    assert "weight" not in only_row["contents"][0]
 
 
 def test_notable_row_shows_title_only_and_keeps_tap():
-    """注目(score >= 50)は 見出し(太字) → 出典・時刻 の左列と右端の「›」だけ。要約は長さ・有無にかかわらず出さない。"""
+    """B1: score 50 以上の small も通常(細字)の1段として並び、要約・注目見出し・評価する・› は出さない。"""
     s_short, s_long, s_exact, s_empty = (_small(i, score=60) for i in (1, 2, 3, 4))
     s_short.summary = "短い要約"
     s_long.summary = "あ" * 100 + "いう"
@@ -612,18 +620,14 @@ def test_notable_row_shows_title_only_and_keeps_tap():
                             slot="morning", digest_date=D, now=NOW)
     body = _unstack(specs[1]["contents"])[0]["body"]["contents"]
     big_row, *rows = [c for c in body if c.get("type") == "box" and c.get("action")]
-    # 注目の行は 見出し → 出典 → 評価する → 「›」 だけ。ジャンルの印(先頭の big の行だけ)は付かない
-    assert [_texts(r) for r in rows] == [[f"小さな話題{i}", "@v", "評価する", "›"] for i in (1, 2, 3, 4)]
-    assert _badges(big_row) == [("株", "#0F766E")] and not any(_badges(r) for r in rows)
+    assert [_texts(r) for r in rows] == [[f"小さな話題{i}", "@v"] for i in (1, 2, 3, 4)]
     assert not any(s in json.dumps(body, ensure_ascii=False) for s in ("短い要約", "あああ", "えええ"))
-    left, chevron = rows[0]["contents"]
-    title, meta_row = left["contents"]
-    assert (title["size"], title["weight"], title["color"]) == ("sm", "bold", lc.TITLE_COLOR)
-    assert meta_row["contents"][0]["size"] == "xxs"
-    assert (chevron["text"], chevron["flex"]) == ("›", 0)
-    # 行のタップで詳細を開く動作は残す
+    assert big_row["contents"][0]["weight"] == "bold"
+    title, meta = rows[0]["contents"]
+    assert (title["size"], "weight" in title, title["color"], title["maxLines"]) == ("sm", False, lc.TEXT_COLOR, 2)
+    assert meta["size"] == "xxs" and not meta.get("wrap")
     assert [r["action"]["data"] for r in rows] == [f"detail:20260608:morning:株:{i}" for i in (1, 2, 3, 4)]
-    assert "注目" in _texts(body) and "その他の見出し" not in _texts(body)
+    assert "注目" not in _texts(body) and "その他の見出し" not in _texts(body)
 
 
 def test_big_block_has_detail_tap():
@@ -678,16 +682,15 @@ def _check_limits_and_coverage(grouped, specs) -> None:
         assert s["contents"]["type"] == "bubble" and s["contents"]["size"] == "giga"
         assert _bytes(s["contents"]) <= lc.BUBBLE_MAX_BYTES
     datas = [a["data"] for a in _actions(specs) if a["type"] == "postback"]
-    # 記事の行の postback は「詳細」か、末尾の「評価する」(rate:<記事キー>)のどちらか
-    assert datas and all(DETAIL_RE.match(d) or RATE_RE.match(d) for d in datas)
-    assert any(DETAIL_RE.match(d) for d in datas)
+    # B1: 一覧の postback はすべて詳細(detail:)。一覧に rate: は出さない
+    assert datas and all(DETAIL_RE.match(d) for d in datas)
     _check_genres_contiguous(grouped, specs)
     _check_no_toc(specs)
 
 
 def _check_genres_contiguous(grouped, specs) -> None:
     """ジャンルのカードは連続し(別ジャンルが割り込まない)、grouped の順に並ぶ。
-    1枚に2ジャンルが混ざらず、ジャンルの印は各ジャンルの一番上の1件(最初のカードの先頭)にだけ付く。"""
+    1枚に2ジャンルが混ざらず、ジャンル見出し(色文字テキスト+細線)は各ジャンルの先頭カードにだけ付く。"""
     runs: list[tuple[str, list[dict]]] = []
     for _no, b in _cards(specs):
         label = _genre(b)
@@ -703,8 +706,8 @@ def _check_genres_contiguous(grouped, specs) -> None:
     dropped_cards = "件は省略" in json.dumps(specs, ensure_ascii=False)
     for label, cards in runs:
         genre = next(g for g in grouped if lc._genre_label(g) == label)
-        assert [_badges(b) for b in cards][0][:1] == [(lc._genre_mark(genre), lc._genre_color(genre))]
-        assert sum(len(_badges(b)) for b in cards) == 1   # 印はジャンルに1つだけ(続きのカードには無い)
+        assert _headings(cards[0]) == [(lc._genre_label(genre), lc._genre_color(genre))]
+        assert all(not _headings(b) for b in cards[1:])
         shown = sum(_count(b) for b in cards)
         total = len(grouped[genre])
         assert shown == total or (dropped_cards and shown < total)
@@ -811,8 +814,7 @@ def test_heavy_day_market_card_keeps_all_sections():
 
 
 def test_each_genre_gets_own_message_when_slots_allow():
-    """原則1ジャンル=1通(縦に並ぶのでジャンル単位で追え、件数の違うジャンル同士でバブルの高さが
-    揃えられて空白が出ることもない)。4ジャンルなら2〜5通目に1つずつ。"""
+    """原則1ジャンル=1通。4ジャンルなら2〜5通目に1つずつ。"""
     grouped = {"AI": [_big("AI", 0)],
                "株": [_big("株", r, title=f"株{r}") for r in range(12)],
                "テクノロジー": [_big("テクノロジー", 0)], "ロボティクス": [_small(0, "ロボティクス")]}
@@ -820,14 +822,13 @@ def test_each_genre_gets_own_message_when_slots_allow():
     _check_limits_and_coverage(grouped, specs)
     assert len(specs) == 5
     assert [{_genre(b) for b in _unstack(s["contents"])} for s in specs[1:]] == [
-        {"AI"}, {"株"}, {"テクノロジー"}, {"ロボティクス"}]
-    assert _where(specs) == {"AI": [2], "株": [3], "テクノロジー": [4], "ロボティクス": [5]}
-    # 印は各ジャンルの一番上の1件だけ(株の12件の big も2件目以降には付かない)
-    assert [_badges(s["contents"]) for s in specs[1:]] == [
-        [("AI", "#4F46E5")], [("株", "#0F766E")], [("テ", lc._genre_color("テクノロジー"))],
-        [("ロ", lc._genre_color("ロボティクス"))]]
+        {"実用AI"}, {"マーケット"}, {"テック・ロボ"}, {"ロボティクス"}]
+    assert _where(specs) == {"実用AI": [2], "マーケット": [3], "テック・ロボ": [4], "ロボティクス": [5]}
+    assert [_headings(s["contents"]) for s in specs[1:]] == [
+        [("実用AI", "#4F46E5")], [("マーケット", "#0F766E")], [("テック・ロボ", lc._genre_color("テクノロジー"))],
+        [("ロボティクス", lc._genre_color("ロボティクス"))]]
     assert sum(_count(b) for b in _unstack(specs[2]["contents"])) == 12
-    assert specs[2]["alt"] == "株 12件｜株0"
+    assert specs[2]["alt"] == "マーケット 12件｜株0"
 
 
 def test_adjacent_small_genres_share_a_message_only_when_over_slots():
@@ -839,39 +840,37 @@ def test_adjacent_small_genres_share_a_message_only_when_over_slots():
     _check_limits_and_coverage(grouped, specs)
     assert len(specs) == 5
     assert [[_genre(b) for b in _unstack(s["contents"])] for s in specs[1:]] == [
-        ["AI"], ["株"], ["仮想通貨", "テクノロジー"], ["ロボティクス", "ビジネス"]]
-    # 相乗りした通でも、印は各ジャンルの一番上の1件にそれぞれ1つずつ
-    assert [[m for m, _c in _badges(s["contents"])] for s in specs[1:]] == [
-        ["AI"], ["株"], ["仮", "テ"], ["ロ", lc._genre_mark("ビジネス")]]
-    assert _where(specs) == {"AI": [2], "株": [3], "仮想通貨": [4], "テクノロジー": [4],
+        ["実用AI"], ["マーケット"], ["仮想通貨", "テック・ロボ"], ["ロボティクス", "ビジネス"]]
+    assert [[lb for lb, _c in _headings(s["contents"])] for s in specs[1:]] == [
+        ["実用AI"], ["マーケット"], ["仮想通貨", "テック・ロボ"], ["ロボティクス", "ビジネス"]]
+    assert _where(specs) == {"実用AI": [2], "マーケット": [3], "仮想通貨": [4], "テック・ロボ": [4],
                              "ロボティクス": [5], "ビジネス": [5]}
     assert specs[4]["alt"] == "ロボティクス 8件・ビジネス 8件｜ロボティクスの見出し00" + "あ" * 30
 
 
 def test_large_genre_spans_messages_with_continuous_numbering():
-    # 1ジャンル40件の big(見出し+出典・時刻+評価。要約は出さない)は 1通(28000B)に入らないので通をまたぎ、
-    # 番号は通をまたいで連番
-    grouped = _bulk(["AI"], 40, summary_len=400)
+    # 1ジャンル80件の big は 1通(28000B)に入らないので通をまたぐ(B1 は軽量なので 40件は1通に収まる)
+    grouped = _bulk(["AI"], 80, summary_len=400)
     for it in grouped["AI"]:
         it.importance = "big"
     specs = lc.digest_specs(grouped, slot="morning", digest_date=D, now=NOW)
     _check_limits_and_coverage(grouped, specs)
     cards = _cards(specs)
-    assert {_genre(b) for _no, b in cards} == {"AI"} and sum(_count(b) for _no, b in cards) == 40
+    assert {_genre(b) for _no, b in cards} == {"実用AI"} and sum(_count(b) for _no, b in cards) == 80
     nos = sorted({no for no, _b in cards})
     assert len(nos) >= 2 and nos == list(range(2, nos[-1] + 1))
-    assert _where(specs) == {"AI": nos}   # 目次は無いので、通番は実際に載った通で確かめる
-    # 印は最初のカードの先頭の1件だけ。2通目以降(続きのページ)の先頭には付かない
-    assert _badges(cards[0][1]) == [("AI", "#4F46E5")]
-    assert all(not _badges(b) for _no, b in cards[1:])
+    assert _where(specs) == {"実用AI": nos}
+    # ジャンル見出しは最初のカード先頭だけ。続きのページには付かない
+    assert _headings(cards[0][1]) == [("実用AI", "#4F46E5")]
+    assert all(not _headings(b) for _no, b in cards[1:])
     # 分割後のバブル先頭は区切り線で始めない
     assert all(b["body"]["contents"][0]["type"] != "separator" for _no, b in cards)
     datas = [d for _no, b in cards for d in _bubble_datas(b)]
-    assert datas == [f"detail:20260608:morning:AI:{r}" for r in range(40)]
+    assert datas == [f"detail:20260608:morning:AI:{r}" for r in range(80)]
 
 
 def test_overflow_beyond_5_messages_shows_omitted_count():
-    # 基本的に起きない量(全部 big で削れる見出しが無い)。入りきらない分は後ろのカードごと落とし、
+    # 基本的に起きない量(全部 big で削れる通常記事が無い)。入りきらない分は後ろのカードごと落とし、
     # 黙って消さず「ほか N 件は省略」を最後に出す
     grouped = _bulk(["AI", "株", "テクノロジー", "ロボティクス"], 150, summary_len=400)
     for items in grouped.values():
@@ -885,19 +884,18 @@ def test_overflow_beyond_5_messages_shows_omitted_count():
     assert m
     _check_accounting(grouped, specs)
     where = _where(specs)
-    assert where["AI"][0] == 2        # 先頭のジャンルは2通目から。後ろのカードは丸ごと落ちうる
+    assert where["実用AI"][0] == 2    # 先頭のジャンルは2通目から。後ろのカードは丸ごと落ちうる
     assert list(where) == [lc._genre_label(g) for g in grouped][:len(where)]
 
 
 def test_overflow_trims_brief_from_the_end_and_counts_it():
-    """5通に入りきらない日は「その他の見出し」の末尾から削る(大きいニュース・注目は残す)。
+    """5通に入りきらない日は通常記事(small)の末尾から削る(重要=big は残す)。
     削るのは残りの多いジャンルから1件ずつ。削った件数は最後の通の末尾に出す。"""
     genres = ["AI", "株", "暗号資産", "テクノロジー", "ロボティクス"]
     grouped = {}
     for g in genres:
         grouped[g] = [_big(g, 0)]
-        grouped[g] += [_small(r, g, score=70) for r in range(1, 11)]
-        grouped[g] += [_small(r, g, score=30) for r in range(11, 11 + (100 if g == "AI" else 80))]
+        grouped[g] += [_small(r, g, score=30) for r in range(1, 1 + (110 if g == "AI" else 90))]
         for it in grouped[g][1:]:
             it.summary = "要" * 100
             it.title = f"{g}の話題{it.rank:02d}" + "あ" * 30
@@ -911,9 +909,9 @@ def test_overflow_trims_brief_from_the_end_and_counts_it():
     shown = set(datas)
     for g in genres:
         ranks = [it.rank for it in grouped[g] if f"detail:20260608:morning:{g}:{it.rank}" in shown]
-        assert ranks[:11] == list(range(11))                      # big と注目は全部
+        assert ranks[0] == 0                                      # big は全部残る
         assert ranks == list(range(len(ranks)))                   # 削ったのは末尾だけ
-    # 見出しが一番多い AI から削る
+    # 通常記事が一番多い AI から削る
     left = {g: sum(1 for d in shown if d.split(":")[3] == g) for g in genres}
     assert max(left.values()) - min(left.values()) <= 1
 
@@ -937,40 +935,41 @@ def _bubble_datas(bubble) -> list[str]:
 
 
 def test_genre_cards_ordered_big_then_notable_then_brief():
-    """ジャンルの中は 大きいニュース → 注目 → その他の見出し が途切れず続き、段の変わり目に小見出し。"""
+    """B1: ジャンルの中は 重要(big=太字) → 通常(small=細字) の2段で、小見出し「注目」「その他の見出し」は出さない。"""
     grouped = {g: [_big(g, 0), _big(g, 1)] + [_small(i, g, score=70 if i % 2 else 30) for i in range(2, 16)]
                for g in ["AI", "株", "暗号資産", "ロボティクス"]}
     specs = lc.digest_specs(grouped, slot="morning", digest_date=D, now=NOW)
     _check_limits_and_coverage(grouped, specs)
     for g, items in grouped.items():
         cards = [b for _no, b in _cards(specs) if _genre(b) == lc._genre_label(g)]
-        assert [m for b in cards for m, _c in _badges(b)] == [lc._genre_mark(g)]  # 印は先頭の1件だけ
+        assert [lb for b in cards for lb, _c in _headings(b)] == [lc._genre_label(g)]
         seq = [int(d.rsplit(":", 1)[1]) for b in cards for d in _bubble_datas(b)]
-        notable = [i for i in range(2, 16) if i % 2]
-        brief = [i for i in range(2, 16) if not i % 2]
-        assert seq == [0, 1] + notable + brief
+        assert seq == list(range(16))  # big 2件 → small 14件(rank順)
         heads = [t for b in cards for t in _texts(b["body"]) if t in ("注目", "その他の見出し")]
-        # 小見出しは段の始まりと、ページの先頭(続きのページ)にだけ出る
-        assert heads[0] == "注目" and "その他の見出し" in heads
-        assert heads == sorted(heads, key=lambda t: t != "注目")
+        assert heads == []
     assert _omitted(specs) == 0
 
 
 def test_genre_without_big_promotes_top_item():
-    """big が0件のジャンルは rank 最上位の1件を大きいニュースの見た目で先頭に出し、下の段からは除く。"""
+    """B1: big が0件のジャンルでも強制的に big(太字)に上げない。全件が通常(細字)で rank 順に並ぶ。"""
     small_genre = [_small(2, "株"), _small(0, "株"), _small(1, "株")]  # 並びは rank 順でなくてよい
     grouped = {"AI": [_big()], "株": small_genre}
     specs = lc.digest_specs(grouped, slot="morning", digest_date=D, now=NOW)
     stock = _unstack(specs[2]["contents"])[0]
-    assert _genre(stock) == "株" and _count(stock) == 3
-    assert _badges(stock) == [("株", "#0F766E")]   # 繰り上げた先頭の1件にだけ印
+    assert _genre(stock) == "マーケット" and _count(stock) == 3
+    assert _headings(stock) == [("マーケット", "#0F766E")]
     assert _bubble_datas(stock) == ["detail:20260608:morning:株:0", "detail:20260608:morning:株:1",
                                     "detail:20260608:morning:株:2"]
-    title = next(n for n in lc._text_nodes(stock["body"]) if n["text"] == "小さな話題0")
-    assert (title["size"], title.get("weight")) == ("md", "bold")
-    assert "›" in _texts(stock["body"])
-    assert "詳細を読む" not in _texts(stock["body"])
-    assert stock["body"]["contents"][0]["backgroundColor"] == lc.BIG_BG  # 大きいニュースの札
+    rows = [c for c in stock["body"]["contents"] if c.get("action")]
+    # 1件目も強制昇格されず細字・白背景のまま
+    for r in rows:
+        title = r["contents"][0]
+        assert (title["size"], "weight" in title, title["color"]) == ("sm", False, lc.TEXT_COLOR)
+        assert "backgroundColor" not in r
+    assert "›" not in _texts(stock["body"]) and "詳細を読む" not in _texts(stock["body"])
+    # _split_main_others でも big 0件は main に上げない
+    main, others = lc._split_main_others(grouped)
+    assert "株" not in main and len(others["株"]) == 3
 
 
 def test_every_item_appears_exactly_once():
@@ -1000,43 +999,43 @@ def _check_accounting(grouped, specs) -> list[str]:
 
 
 def test_tier_split_by_score_boundary_49_50():
-    """主以外は score 50 以上が注目、49 以下がその他の見出し。"""
+    """B1: 重要(big)=太字 / 通常(small)=細字の2段のみ。score 50 と 49 の間に小見出しを入れない。"""
     grouped = {"AI": [_big(), _small(1, "AI", score=50), _small(2, "AI", score=49)]}
     specs = lc.digest_specs(grouped, slot="morning", digest_date=D, now=NOW)
     assert len(specs) == 2
-    texts = _texts(_unstack(specs[1]["contents"])[0]["body"])
-    assert texts.index("注目") < texts.index("小さな話題1") < texts.index("その他の見出し") \
-        < texts.index("小さな話題2")
-    assert lc.NOTABLE_MIN_SCORE == 50
+    body = _unstack(specs[1]["contents"])[0]["body"]["contents"]
+    texts = _texts(body)
+    assert "注目" not in texts and "その他の見出し" not in texts
+    rows = [c for c in body if c.get("action")]
+    assert rows[0]["contents"][0].get("weight") == "bold"
+    assert "weight" not in rows[1]["contents"][0]
+    assert "weight" not in rows[2]["contents"][0]
 
 
 def test_page_split_by_bytes_and_position_header():
     """1ジャンルは原則1枚(縦に長くてよい)。28000B を超えるときだけ記事単位でページに分ける。
-    印は最初のページの先頭の1件だけ。続きのページの先頭は区切り線でなく段の小見出しから。"""
+    ジャンル見出しは最初のページ先頭だけ。続きのページは区切り線で始めない。"""
     def cards(items):
         specs = lc.digest_specs({"AI": items}, slot="morning", digest_date=D, now=NOW)
         _check_limits_and_coverage({"AI": items}, specs)
         return [b for _no, b in _cards(specs)]
 
-    # 重さ(旧 PAGE_WEIGHT_MAX=20)では分けない: 大1 + 注目12 も 大1 + 見出し25 も1枚(26件は旧上限の重さを超える)
     one_notable = cards([_big("AI")] + [_small(i, "AI", score=80) for i in range(1, 13)])
-    assert [(_genre(b), _count(b)) for b in one_notable] == [("AI", 13)]
-    assert _badges(one_notable[0]) == [("AI", "#4F46E5")]
+    assert [(_genre(b), _count(b)) for b in one_notable] == [("実用AI", 13)]
+    assert _headings(one_notable[0]) == [("実用AI", "#4F46E5")]
 
     brief = cards([_big("AI")] + [_small(i, "AI", score=30) for i in range(1, 26)])
-    assert [(_genre(b), _count(b)) for b in brief] == [("AI", 26)]
+    assert [(_genre(b), _count(b)) for b in brief] == [("実用AI", 26)]
     big_row, *rows = [c for c in brief[0]["body"]["contents"] if c.get("action")]
     assert len(rows) == 25
-    assert all(_texts(r) == [f"小さな話題{i}", "@v", "評価する", "›"] for i, r in enumerate(rows, 1))
+    assert all(_texts(r) == [f"小さな話題{i}", "@v"] for i, r in enumerate(rows, 1))
     assert "小要約" not in _texts(brief[0]["body"])
-    left, _chevron = rows[0]["contents"]
-    title, meta_row = left["contents"]
+    title, meta = rows[0]["contents"]
     assert (title["size"], title["color"], "weight" in title) == ("sm", lc.TEXT_COLOR, False)
-    meta = meta_row["contents"][0]
     assert meta["size"] == "xxs" and not meta.get("wrap")  # 出典・時刻は1行
 
-    # バイト数を超える日だけ分ける。続きのページの先頭は段の小見出しで、ジャンルの印は付かない
-    big = _bulk(["AI"], 40, summary_len=400)["AI"]
+    # バイト数を超える日だけ分ける。続きのページにはジャンル見出しも先頭区切り線も付かない
+    big = _bulk(["AI"], 80, summary_len=400)["AI"]
     for it in big[1:]:
         it.importance = "small"
         it.score = 80
@@ -1044,10 +1043,10 @@ def test_page_split_by_bytes_and_position_header():
     pages = cards(big)
     n = len(pages)
     assert n >= 2
-    assert {_genre(b) for b in pages} == {"AI"}
-    assert _badges(pages[0]) == [("AI", "#4F46E5")] and all(not _badges(b) for b in pages[1:])
-    assert pages[1]["body"]["contents"][0].get("text") == "注目"
-    assert sum(len(_bubble_datas(b)) for b in pages) == 40
+    assert {_genre(b) for b in pages} == {"実用AI"}
+    assert _headings(pages[0]) == [("実用AI", "#4F46E5")] and all(not _headings(b) for b in pages[1:])
+    assert pages[1]["body"]["contents"][0]["type"] == "box"
+    assert sum(len(_bubble_datas(b)) for b in pages) == 80
 
 
 def _heavy7(kind: str) -> dict[str, list[NewsItem]]:
@@ -1086,7 +1085,7 @@ def test_detail_spec_shows_sources_without_post_body():
     item.source_tweets = [{"text": "ツイート本文は載せない", "author": "u",
                            "url": "https://x.com/u/status/1", "views": 9000}]
     text = lc.detail_spec(item)["text"]
-    assert text.startswith("【AI】大きな出来事")
+    assert text.startswith("【実用AI】大きな出来事")
     assert "これは長い詳細解説の本文です。" in text   # detail は出す
     assert "ツイート本文は載せない" not in text       # 出典の本文は出さない
     assert "\n出典\n・@u https://x.com/u/status/1" in text
@@ -1100,7 +1099,7 @@ def test_detail_spec_media_names_max3_and_tags():
         {"author": "日経", "media": "日経", "kind": "news", "url": f"https://n/{i}"} for i in range(5)
     ]
     text = lc.detail_spec(item)["text"]
-    assert text.startswith("【AI/テクノロジー】大きな出来事")
+    assert text.startswith("【実用AI/テック・ロボ】大きな出来事")
     assert text.count("・日経 https://n/") == 3
 
 
@@ -1110,9 +1109,38 @@ def test_detail_spec_contains_title_and_source():
     assert "https://x.com/u/status/1" in spec["text"]
 
 
+def test_detail_specs_appends_pc_feedback_bubble_for_stable_key():
+    """詳細返信(reply=無料)は安定キーなら2通目(控えめな評価バブル)を足し、PC 版 LINE でも評価できる。
+    1通の容量上限・5通上限を守り、最後のメッセージに quick_reply(AI解説等)を引き継ぐ。"""
+    item = _big(title="長" * 100)
+    specs = lc.detail_specs(item, "20260608:morning:AI:0")
+    assert len(specs) == 2 and len(specs) <= lc.MAX_MESSAGES
+    assert specs[0]["type"] == "text" and specs[0]["quick_reply"] is None
+    fb = specs[1]
+    assert fb["type"] == "flex" and fb["contents"]["type"] == "bubble"
+    assert _bytes(fb["contents"]) <= lc.BUBBLE_MAX_BYTES
+    buttons = [n for n in _actions(fb["contents"]) if n.get("type") == "postback"]
+    assert [(b["label"], b["data"].rsplit(":", 1)[-1]) for b in buttons] == [("興味あり", "good"), ("興味なし", "bad")]
+    assert all("displayText" not in b for b in buttons)
+    # 控えめな B1 調: 緑の primary 塗りつぶしを使わず secondary
+    raw_buttons = [c for c in fb["contents"]["body"]["contents"][-1]["contents"] if c.get("type") == "button"]
+    assert [b["style"] for b in raw_buttons] == ["secondary", "secondary"]
+    # quick_reply は最後のメッセージ(2通目)に引き継がれ、SDK 変換も通る
+    assert [q["label"] for q in fb["quick_reply"]] == ["AI解説", "興味あり", "興味なし"]
+    msg = lc._spec_to_message(fb)
+    assert msg.quick_reply is not None
+    # 空タイトルでも空 text ノードを出さない
+    empty_fb = lc.detail_feedback_spec("", "20260608:morning:AI:abcd1234")
+    assert all(t for t in _texts(empty_fb["contents"]))
+    # id 直指定(モック・旧ボタン)は1通のみ(評価バブルは付けない)
+    item.id = 42
+    old = lc.detail_specs(item, "42")
+    assert len(old) == 1 and old[0]["type"] == "text" and old[0]["quick_reply"] == [{"label": "AI解説", "data": "explain:42"}]
+
+
 def test_spec_to_sdk_message_text_and_flex():
     """line-bot-sdk v3 への変換が壊れていないか(API名の検証)。"""
-    text = lc.text_spec("こんにちは", [{"label": "AI", "data": "genre:AI"}])
+    text = lc.text_spec("こんにちは", [{"label": "実用AI", "data": "genre:AI"}])
     msg = lc._spec_to_message(text)
     assert msg.text == "こんにちは"
     assert msg.quick_reply is not None
@@ -1121,7 +1149,7 @@ def test_spec_to_sdk_message_text_and_flex():
     fmsg = lc._spec_to_message(specs[0])
     assert fmsg.alt_text == "朝のニュース｜大きな出来事"
     cmsg = lc._spec_to_message(specs[1])
-    assert cmsg.alt_text == "AI 1件｜大きな出来事"
+    assert cmsg.alt_text == "実用AI 1件｜大きな出来事"
 
 
 # ---- 不正な元記事 URL・上限超過で push 全体が落ちないこと ----
@@ -1256,10 +1284,10 @@ def _usage_node(x_usage):
 
 
 def test_x_usage_line_normal():
+    """B1: 十分に残りがある通常時は「残り使用量」を出さない。"""
     specs, nodes = _usage_node({"used": 9870, "remaining": 3_040_677})
-    assert [n["text"] for n in nodes] == [
-        X_LABEL + "残り 3,040,677クレジット（約$30.41）・あと約308日／今回 9,870"]
-    assert nodes[0]["size"] == "xs" and nodes[0]["color"] == lc.SUB_COLOR
+    assert nodes == []
+    assert "残り使用量" not in _texts(specs[0]["contents"])
     assert all(s["type"] == "flex" for s in specs)
 
 
@@ -1268,30 +1296,43 @@ def test_x_usage_line_warns_under_7_days():
     assert [n["text"] for n in nodes] == [
         X_LABEL + "要チャージ: 残り 69,999クレジット（約$0.70）・あと約6日／今回 10,000"]
     assert nodes[0]["color"] == lc.UP_COLOR
-    _specs, nodes = _usage_node({"used": 10_000, "remaining": 70_000})  # ちょうど7日分は警告しない
-    assert "要チャージ" not in nodes[0]["text"] and nodes[0]["color"] == lc.SUB_COLOR
+    assert "残り使用量" in _texts(_specs[0]["contents"])
+    _specs, nodes = _usage_node({"used": 10_000, "remaining": 70_000})  # ちょうど7日分は警告しない(出さない)
+    assert nodes == [] and "残り使用量" not in _texts(_specs[0]["contents"])
 
 
 def test_x_usage_line_shown_as_failed_when_none():
-    """データが無くても行は出す(どこにあるか迷わせない)。"""
+    """取得失敗(None)や不正値は警告として「取得できませんでした」を出す。"""
     for bad in (None, {}, {"used": "x", "remaining": 1}):
-        _specs, nodes = _usage_node(bad)
-        assert [n["text"] for n in nodes] == [X_LABEL + "取得できませんでした"]
+        specs, nodes = _usage_node(bad)
+        assert [n["text"] for n in nodes] == [X_LABEL + lc.USAGE_FAILED]
         assert nodes[0]["color"] == lc.SUB_COLOR
+        assert "残り使用量" in _texts(specs[0]["contents"])
 
 
 def test_x_usage_line_used_zero_omits_days():
-    _specs, nodes = _usage_node({"used": 0, "remaining": 3_040_677})
-    assert [n["text"] for n in nodes] == [X_LABEL + "残り 3,040,677クレジット（約$30.41）／今回 0"]
-    assert nodes[0]["color"] == lc.SUB_COLOR
+    """使用量 0 の日は、残高が十分なら出さず、クレジット切れ・残高不足(しきい値未満)は日数抜きで赤警告する。"""
+    specs, nodes = _usage_node({"used": 0, "remaining": 3_040_677})
+    assert nodes == [] and "残り使用量" not in _texts(specs[0]["contents"])
+    specs, nodes = _usage_node({"used": 0, "remaining": lc.X_USAGE_WARN_CREDITS})
+    assert nodes == [] and "残り使用量" not in _texts(specs[0]["contents"])
+    for rem, usd in ((0, "$0.00"), (lc.X_USAGE_WARN_CREDITS - 1, "$0.70")):
+        specs, nodes = _usage_node({"used": 0, "remaining": rem})
+        assert [n["text"] for n in nodes] == [
+            X_LABEL + f"要チャージ: 残り {rem:,}クレジット（約{usd}）／今回 0"]
+        assert nodes[0]["color"] == lc.UP_COLOR
+        assert "残り使用量" in _texts(specs[0]["contents"])
 
 
 def test_x_usage_line_no_empty_text_nodes():
-    specs, _ = _usage_node({"used": 9870, "remaining": 3_040_677})
+    specs, _ = _usage_node({"used": 10_000, "remaining": 50_000})
     assert all(t for t in _texts(specs[0]["contents"]))
 
 
-def _quota_specs(line_quota, x_usage=None):
+_NORMAL_X = {"used": 9870, "remaining": 3_040_677}
+
+
+def _quota_specs(line_quota, x_usage=_NORMAL_X):
     specs = lc.digest_specs({"AI": [_big()]}, slot="morning", digest_date=D, now=NOW,
                             x_usage=x_usage, line_quota=line_quota)
     nodes = [n for n in lc._text_nodes(specs[0]["contents"]) if n["text"].startswith(LINE_LABEL)]
@@ -1299,26 +1340,27 @@ def _quota_specs(line_quota, x_usage=None):
 
 
 def test_line_quota_line_normal():
-    _specs, nodes = _quota_specs({"limit": 200, "used": 45, "cost": 3})
-    assert [n["text"] for n in nodes] == [LINE_LABEL + "今月 残り 152/200通・あと約50回／今回 3通"]
-    assert nodes[0]["size"] == "xs" and nodes[0]["color"] == lc.SUB_COLOR
+    """B1: 残り回数が十分な通常時は出さない。"""
+    specs, nodes = _quota_specs({"limit": 200, "used": 45, "cost": 3})
+    assert nodes == [] and "残り使用量" not in _texts(specs[0]["contents"])
 
 
 def test_line_quota_line_shown_as_failed_when_none():
+    """B1: データ無し・不正値は行を出さない。"""
     for bad in (None, {"limit": 200, "used": 1}, {"limit": 200, "used": 1, "cost": 0}):
-        _specs, nodes = _quota_specs(bad)
-        assert [n["text"] for n in nodes] == [LINE_LABEL + "取得できませんでした"]
-        assert nodes[0]["color"] == lc.SUB_COLOR
+        specs, nodes = _quota_specs(bad)
+        assert nodes == [] and "残り使用量" not in _texts(specs[0]["contents"])
 
 
 def test_line_quota_line_warns_under_7_runs():
     # 残り 20 / cost 3 → あと約6回(7回未満)
-    _specs, nodes = _quota_specs({"limit": 200, "used": 177, "cost": 3})
+    specs, nodes = _quota_specs({"limit": 200, "used": 177, "cost": 3})
     assert [n["text"] for n in nodes] == [LINE_LABEL + "要注意: 今月 残り 20/200通・あと約6回／今回 3通"]
     assert nodes[0]["color"] == lc.UP_COLOR
-    # 残り 21 / cost 3 → ちょうど7回は警告しない
-    _specs, nodes = _quota_specs({"limit": 200, "used": 176, "cost": 3})
-    assert "要注意" not in nodes[0]["text"] and nodes[0]["color"] == lc.SUB_COLOR
+    assert "残り使用量" in _texts(specs[0]["contents"])
+    # 残り 21 / cost 3 → ちょうど7回は警告しない(出さない)
+    specs, nodes = _quota_specs({"limit": 200, "used": 176, "cost": 3})
+    assert nodes == [] and "残り使用量" not in _texts(specs[0]["contents"])
 
 
 def test_line_quota_line_remaining_never_negative():
@@ -1327,23 +1369,35 @@ def test_line_quota_line_remaining_never_negative():
 
 
 def test_usage_section_heading_then_x_then_line_even_without_data():
-    """区切り線 → 見出し「残り使用量」(今日の要点と同じ書式) → X → LINE の順で要点カードの末尾。
-    データが None でも出る。"""
-    for x_usage, line_quota in ((None, None),
-                                ({"used": 9870, "remaining": 3_040_677},
-                                 {"limit": 200, "used": 45, "cost": 3})):
-        specs = lc.digest_specs({"AI": [_big()]}, slot="morning", digest_date=D, now=NOW,
-                                market=[_NIKKEI], x_usage=x_usage, line_quota=line_quota)
-        body = _summary(specs)["body"]["contents"]
-        i = next(k for k, c in enumerate(body) if c.get("text") == "残り使用量")
-        assert body[i - 1]["type"] == "separator"
-        head = body[i]
-        points_head = next(c for c in body if c.get("text") == "今日の要点")
-        assert {k: v for k, v in head.items() if k != "text"} == \
-            {k: v for k, v in points_head.items() if k != "text"}
-        assert body[i + 1]["text"].startswith(X_LABEL)
-        assert body[i + 2]["text"].startswith(LINE_LABEL)
-        assert len(body) == i + 3  # 要点カードの末尾
+    """通常時(両方十分残高)は「残り使用量」節を出さない。X 取得失敗(None)時は X 行だけ出す。
+    両方警告時だけ 区切り線→見出し→X→LINE を要点末尾に出す。"""
+    specs = lc.digest_specs({"AI": [_big()]}, slot="morning", digest_date=D, now=NOW,
+                            market=[_NIKKEI],
+                            x_usage={"used": 9870, "remaining": 3_040_677},
+                            line_quota={"limit": 200, "used": 45, "cost": 3})
+    assert "残り使用量" not in _texts(_summary(specs))
+
+    failed = lc.digest_specs({"AI": [_big()]}, slot="morning", digest_date=D, now=NOW,
+                             market=[_NIKKEI], x_usage=None, line_quota=None)
+    failed_texts = _texts(_summary(failed))
+    assert "残り使用量" in failed_texts
+    assert X_LABEL + lc.USAGE_FAILED in failed_texts
+    assert not any(t.startswith(LINE_LABEL) for t in failed_texts)
+
+    specs = lc.digest_specs({"AI": [_big()]}, slot="morning", digest_date=D, now=NOW,
+                            market=[_NIKKEI],
+                            x_usage={"used": 10_000, "remaining": 50_000},
+                            line_quota={"limit": 200, "used": 180, "cost": 3})
+    body = _summary(specs)["body"]["contents"]
+    i = next(k for k, c in enumerate(body) if c.get("text") == "残り使用量")
+    assert body[i - 1]["type"] == "separator"
+    head = body[i]
+    points_head = next(c for c in body if c.get("text") == "今日の要点")
+    assert {k: v for k, v in head.items() if k != "text"} == \
+        {k: v for k, v in points_head.items() if k != "text"}
+    assert body[i + 1]["text"].startswith(X_LABEL)
+    assert body[i + 2]["text"].startswith(LINE_LABEL)
+    assert len(body) == i + 3  # 要点カードの末尾
 
 
 # --- LineMessenger.fetch_quota (SDK を差し替え。実 API は叩かない) ---

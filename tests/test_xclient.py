@@ -127,7 +127,7 @@ def test_collect_partial_failure_keeps_other_queries(monkeypatch):
 def test_collect_raw_query_without_keywords(monkeypatch):
     """キーワードの無いジャンルでも x_queries の生クエリだけで集める。窓を足し、上限は max と管理UIの小さい方。
     いいね下限はクライアント側で確定的に効かせ(表示回数では救済しない)、返信・除外語も落とす。"""
-    _fake_genre(monkeypatch, kws=(), kws_en=(), accounts=(), ex=("プレゼント企画",), xq=[
+    _fake_genre(monkeypatch, kws=(), kws_en=(), accounts=(), ex=("プレゼント企画", "giveaway"), xq=[
         {"query": "lang:ja min_faves:20000 -filter:replies", "max": 80, "min_faves": 20000}])
     calls = []
     ja = [
@@ -135,6 +135,7 @@ def test_collect_raw_query_without_keywords(monkeypatch):
         {"id": "2", "viewCount": 9_000_000, "likeCount": 19999, "text": "惜しい", "createdAt": ""},
         {"id": "3", "viewCount": 10, "likeCount": 30000, "text": "返信", "isReply": True, "createdAt": ""},
         {"id": "4", "viewCount": 10, "likeCount": 90000, "text": "プレゼント企画です", "createdAt": ""},
+        {"id": "5", "viewCount": 10, "likeCount": 90000, "text": "Huge GIVEAWAY today", "createdAt": ""},
     ]
     monkeypatch.setattr(xclient, "fetch_with_retry", _route(ja=ja, calls=calls))
     out = xclient.collect("ロボティクス", settings=_Settings(), keys=["k"])

@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from sqlmodel import Session, select
 
 from . import mockdata
+from .genres import canonical_genre
 from .models import GenreDigest, NewsFeedback, NewsItem
 
 VERDICT_LABELS = {"good": "興味あり", "bad": "興味なし"}
@@ -83,7 +84,7 @@ def preferences(session: Session, now: datetime | None = None, days: int = PREF_
     for r in rows:
         if not r.title or r.digest_date == mockdata.MOCK_DATE:  # レイアウト確認用の架空記事は好みに入れない
             continue
-        by_item.setdefault((r.genre, r.title), {}).setdefault(r.user_id, (r.verdict, r.updated_at))
+        by_item.setdefault((canonical_genre(r.genre), r.title), {}).setdefault(r.user_id, (r.verdict, r.updated_at))
 
     out: dict[str, list[dict]] = {"good": [], "bad": []}
     # dict は挿入順 = 各記事の一番新しい評価の新しい順

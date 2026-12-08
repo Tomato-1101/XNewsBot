@@ -45,7 +45,26 @@ def test_is_due_slot_disabled_or_no_genre():
     when = datetime(2026, 6, 8, 22, 0, tzinfo=JST)
     assert not scheduler.is_due(_onboarded(evening_enabled=False), when, "evening")
     assert not scheduler.is_due(_onboarded(enabled_genres=[]), when, "evening")
+    assert not scheduler.is_due(_onboarded(enabled_genres=["ミーム"]), when, "evening")
+    assert scheduler.is_due(_onboarded(enabled_genres=["暗号資産"]), when, "evening")
     assert not scheduler.is_due(_onboarded(is_onboarded=False), when, "evening")
+
+
+def test_run_now_rejects_subscriber_with_only_disabled_genres(session, messenger, monkeypatch):
+    import contextlib
+
+    sub = _onboarded(line_user_id="Udisabled", enabled_genres=["ミーム"])
+    session.add(sub)
+    session.commit()
+
+    @contextlib.contextmanager
+    def fake_session():
+        yield session
+
+    monkeypatch.setattr(scheduler, "get_session", fake_session)
+    monkeypatch.setattr(scheduler, "_build_messenger", lambda settings: messenger)
+    scheduler.run_now("Udisabled")
+    assert messenger.pushes == [("Udisabled", [{"type": "text", "text": "先にジャンルを設定してください。", "quick_reply": None}])]
 
 
 def test_slot_for_now():
@@ -71,9 +90,9 @@ def test_missing_for_delivery_includes_always_genres(session, monkeypatch):
     assert genres.ALWAYS_KEYS == []
     assert scheduler.missing_for_delivery(session, sub, D, "morning") == []
     # 常時ジャンル(selectable=false)をまた置いた場合: それが未完成ならまだ配信しない
-    monkeypatch.setattr(genres, "ALWAYS_KEYS", ["ロボティクス"])
-    assert scheduler.missing_for_delivery(session, sub, D, "morning") == ["ロボティクス"]
-    digest.ingest_curated(session, "ロボティクス", D, "morning", [], [])
+    monkeypatch.setattr(genres, "ALWAYS_KEYS", ["テクノロジー"])
+    assert scheduler.missing_for_delivery(session, sub, D, "morning") == ["テクノロジー"]
+    digest.ingest_curated(session, "テクノロジー", D, "morning", [], [])
     assert scheduler.missing_for_delivery(session, sub, D, "morning") == []
 
 
@@ -256,6 +275,7 @@ def test_save_get_x_usage_does_not_overwrite_with_none(session):
 
 
 def test_deliver_to_subscriber_shows_saved_x_usage(session, messenger):
+    """残り使用量は警告時(X 残7日未満)だけ出す。十分な残高の朝は出さない。"""
     digest.ingest_curated(session, "AI", D, "morning",
                           parse_curated(curated_items(1, 2)), make_tweets(5))
     digest.save_x_usage(session, D, "morning", {"used": 9870, "remaining": 3_040_677})
@@ -264,29 +284,41 @@ def test_deliver_to_subscriber_shows_saved_x_usage(session, messenger):
     session.commit()
     session.refresh(sub)
     now = datetime(2026, 6, 8, 8, 0, tzinfo=JST)
-    specs = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, now_local=now)
-    assert "X（ニュース取得）  残り 3,040,677クレジット（約$30.41）・あと約308日／今回 9,870" in json.dumps(
-        specs[0], ensure_ascii=False)
+    specs = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger,
+                                            now_local=now, mark_delivered=False)
+    assert "残り使用量" not in json.dumps(specs[0], ensure_ascii=False)
+    digest.save_x_usage(session, D, "morning", {"used": 10_000, "remaining": 50_000})
+    specs_low = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, now_local=now)
+    assert "X（ニュース取得）  要チャージ: 残り 50,000クレジット（約$0.50）・あと約5日／今回 10,000" in json.dumps(
+        specs_low[0], ensure_ascii=False)
 
 
 def test_deliver_to_subscriber_passes_line_quota(session, messenger):
+    """LINE 残枠は取得して渡し、通常時は非表示・警告時(残7回未満)だけ表示する。"""
     digest.ingest_curated(session, "AI", D, "morning",
                           parse_curated(curated_items(1, 2)), make_tweets(5))
+    digest.save_x_usage(session, D, "morning", {"used": 9870, "remaining": 3_040_677})
     sub = _onboarded(line_user_id="U9")
     session.add(sub)
     session.commit()
     session.refresh(sub)
     asked: list[str] = []
+    quota_val = {"limit": 200, "used": 45, "cost": 3}
 
     def fetch_quota(to):
         asked.append(to)
-        return {"limit": 200, "used": 45, "cost": 3}
+        return dict(quota_val)
 
     messenger.fetch_quota = fetch_quota
     now = datetime(2026, 6, 8, 8, 0, tzinfo=JST)
-    specs = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, now_local=now)
+    specs = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger,
+                                            now_local=now, mark_delivered=False)
     assert asked == [sub.push_target]
-    assert "LINE（配信）  今月 残り 152/200通・あと約50回／今回 3通" in json.dumps(specs[0], ensure_ascii=False)
+    assert "残り使用量" not in json.dumps(specs[0], ensure_ascii=False)
+    quota_val["used"] = 180  # 残り 17/200通・あと約5回 (< 7)
+    specs_low = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, now_local=now)
+    assert "LINE（配信）  要注意: 今月 残り 17/200通・あと約5回／今回 3通" in json.dumps(
+        specs_low[0], ensure_ascii=False)
 
 
 def test_deliver_to_subscriber_without_fetch_quota_hides_line_row(session, messenger):
@@ -298,5 +330,6 @@ def test_deliver_to_subscriber_without_fetch_quota_hides_line_row(session, messe
     session.refresh(sub)
     now = datetime(2026, 6, 8, 8, 0, tzinfo=JST)
     specs = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, now_local=now)
-    # 取れなくても行は出す(どこにあるか迷わせない)
-    assert "LINE（配信）  取得できませんでした" in json.dumps(specs[0], ensure_ascii=False)
+    blob = json.dumps(specs[0], ensure_ascii=False)
+    assert "LINE（配信）" not in blob
+    assert "X（ニュース取得）  取得できませんでした" in blob

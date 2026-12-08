@@ -749,6 +749,32 @@ def test_recent_titles_reads_previous_days(monkeypatch, session):
     assert out == {"AI": ["昨日1", "昨日2", "一昨日"], "株": ["株の昨日"], "特大": []}
 
 
+def test_recent_titles_merges_absorbed_legacy_genres(monkeypatch, session):
+    """統合先ジャンル(株=マーケット、テクノロジー=テック・ロボ)は、移行期の再掲防止のため
+    吸収元(暗号資産、ロボティクス)の直近3日見出しも合流させる。"""
+    day = date(2026, 12, 8)
+
+    def add(d, genre, titles):
+        gd = GenreDigest(digest_date=d, genre=genre)
+        session.add(gd)
+        session.commit()
+        session.refresh(gd)
+        for i, t in enumerate(titles):
+            session.add(NewsItem(genre_digest_id=gd.id, genre=genre, rank=i, title=t))
+        session.commit()
+
+    add(day - timedelta(days=1), "株", ["日経平均続落"])
+    add(day - timedelta(days=2), "暗号資産", ["BTC反発"])
+    add(day - timedelta(days=1), "テクノロジー", ["大規模障害"])
+    add(day - timedelta(days=2), "ロボティクス", ["人型ロボ量産"])
+
+    monkeypatch.setattr(pl, "init_db", lambda: None)
+    monkeypatch.setattr(pl, "get_session", lambda: contextlib.nullcontext(session))
+    out = pl._recent_titles(["株", "テクノロジー"], day)
+    assert out["株"] == ["日経平均続落", "BTC反発"]
+    assert out["テクノロジー"] == ["大規模障害", "人型ロボ量産"]
+
+
 def test_recent_titles_db_error_returns_empty(monkeypatch):
     def boom():
         raise RuntimeError("db locked")

@@ -4,6 +4,7 @@ import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { dbTime, hasPendingMorning, normalize } from "../src/events";
 import worker from "../src/index";
+import { SELECTABLE_KEYS } from "../src/genres";
 import { type Env, clearMemberCache } from "../src/line";
 import { titleHash } from "../src/specs";
 import { type TestDB, makeDB } from "./d1";
@@ -215,8 +216,8 @@ describe("友だち追加・グループ参加", () => {
   it("設定済みの人が友だち追加し直すと、今のジャンルを選択済みにして出す", async () => {
     seedSub(U, { pending_genres: "[]" });
     await post([follow()]);
-    expect(sub()).toMatchObject({ onboarding_step: "genres", pending_genres: '["AI","株"]', is_onboarded: 1 });
-    expect(lastTexts()[1]).toContain("現在の選択: AI / 株");
+    expect(sub()).toMatchObject({ onboarding_step: "genres", pending_genres: '["株","AI"]', is_onboarded: 1 });
+    expect(lastTexts()[1]).toContain("現在の選択: マーケット / 実用AI");
   });
 
   it("同じ人のイベントが同時に来ても購読者は1行", async () => {
@@ -231,13 +232,13 @@ describe("初回設定の流れ", () => {
     await post([pb("genre:株")]);
     await post([pb("genre:AI")]);
     expect(sub().pending_genres).toBe('["株","AI"]');
-    expect(lastTexts()[0]).toContain("現在の選択: 株 / AI");
+    expect(lastTexts()[0]).toContain("現在の選択: マーケット / 実用AI");
 
     await post([pb("genre_done")]);
     // 確定時は genres.toml の並び順にそろえる
-    expect(sub()).toMatchObject({ enabled_genres: '["AI","株"]', onboarding_step: "morning", is_onboarded: 0 });
+    expect(sub()).toMatchObject({ enabled_genres: '["株","AI"]', onboarding_step: "morning", is_onboarded: 0 });
     expect(lastTexts()).toStrictEqual([
-      "ジャンルを設定しました: AI / 株",
+      "ジャンルを設定しました: マーケット / 実用AI",
       "朝の配信時刻を選んでください。\n他の時刻は「7:30」のように送ってください。",
     ]);
 
@@ -249,7 +250,7 @@ describe("初回設定の流れ", () => {
     await post([msg("21時30分")]);
     expect(sub()).toMatchObject({ evening_hour: 21, evening_minute: 30, onboarding_step: "done", is_onboarded: 1 });
     expect(lastTexts()).toStrictEqual([
-      "設定が完了しました！\n現在の設定\n・ジャンル: AI / 株\n・朝の配信: 07:00\n・夜の配信: 21:30" +
+      "設定が完了しました！\n現在の設定\n・ジャンル: マーケット / 実用AI\n・朝の配信: 07:00\n・夜の配信: 21:30" +
         "\n\n上の設定した時間にニュースをお届けします。「今すぐ配信」で今すぐ試せます。",
       "メニュー",
     ]);
@@ -264,7 +265,7 @@ describe("初回設定の流れ", () => {
     expect(sub().pending_genres).toBe("[]");
     expect(replies()).toHaveLength(4);
     await post([pb("genre_all")]);
-    expect(JSON.parse(sub().pending_genres)).toHaveLength(9);
+    expect(JSON.parse(sub().pending_genres)).toHaveLength(SELECTABLE_KEYS.length);
   });
 
   it("1つも選ばずに決定すると選び直しを促す", async () => {
@@ -401,14 +402,30 @@ describe("設定済みの postback", () => {
   it("ジャンル変更 → 決定", async () => {
     db.raw.exec(`UPDATE subscriber SET pending_genres = '[]'`);
     await post([pb("genre_edit")]);
-    expect(sub()).toMatchObject({ onboarding_step: "genres", pending_genres: '["AI","株"]' });
+    expect(sub()).toMatchObject({ onboarding_step: "genres", pending_genres: '["株","AI"]' });
     await post([pb("genre:AI")]);
-    await post([pb("genre:ロボティクス")]);
+    await post([pb("genre:テクノロジー")]);
     await post([pb("genre_done")]);
-    expect(sub()).toMatchObject({ enabled_genres: '["株","ロボティクス"]', onboarding_step: "done" });
+    expect(sub()).toMatchObject({ enabled_genres: '["株","テクノロジー"]', onboarding_step: "done" });
     expect(lastTexts()).toStrictEqual([
-      "ジャンルを変更しました。\n現在の設定\n・ジャンル: 株 / ロボティクス\n・朝の配信: 08:00\n・夜の配信: 21:00", "メニュー",
+      "ジャンルを変更しました。\n現在の設定\n・ジャンル: マーケット / テック・ロボ\n・朝の配信: 08:00\n・夜の配信: 21:00", "メニュー",
     ]);
+  });
+
+  it("旧キー(暗号資産・ロボティクス・ミーム)を持つ既存購読者も3本柱へ安全に解決される", async () => {
+    db.raw.exec(`UPDATE subscriber SET enabled_genres = '["暗号資産","ロボティクス","ミーム"]', pending_genres = '[]'`);
+    await post([pb("show_settings")]);
+    expect(lastTexts()[0]).toContain("・ジャンル: マーケット / テック・ロボ");
+    await post([pb("genre_edit")]);
+    expect(sub().pending_genres).toBe('["株","テクノロジー"]');
+    expect(lastTexts()[0]).toContain("現在の選択: マーケット / テック・ロボ");
+  });
+
+  it("編集途中の pending に旧キー(暗号資産・ミーム)が残っていても、トグル時に canonical へ正規化して外せる", async () => {
+    db.raw.exec(`UPDATE subscriber SET onboarding_step = 'genres', pending_genres = '["暗号資産","ミーム"]'`);
+    await post([pb("genre:株")]);
+    expect(sub().pending_genres).toBe("[]");
+    expect(lastTexts()[0]).not.toContain("現在の選択");
   });
 
   it("朝・夜の時刻変更(ボタンとテキスト)", async () => {
@@ -417,7 +434,7 @@ describe("設定済みの postback", () => {
     expect(lastTexts()[0]).toContain("朝の配信時刻を選んでください。");
     await post([pb("time:0600")]);
     expect(sub()).toMatchObject({ morning_hour: 6, morning_minute: 0, onboarding_step: "done" });
-    expect(lastTexts()[0]).toBe("朝の配信時刻を 06:00 に変更しました。\n現在の設定\n・ジャンル: AI / 株\n・朝の配信: 06:00\n・夜の配信: 21:00");
+    expect(lastTexts()[0]).toBe("朝の配信時刻を 06:00 に変更しました。\n現在の設定\n・ジャンル: マーケット / 実用AI\n・朝の配信: 06:00\n・夜の配信: 21:00");
 
     await post([pb("evening_edit")]);
     expect(lastTexts()[0]).toContain("夜の配信時刻を選んでください。");
@@ -440,7 +457,7 @@ describe("設定済みの postback", () => {
 
   it("設定確認・ヘルプ・キャンセル・未知の data", async () => {
     await post([pb("show_settings")]);
-    expect(lastTexts()).toStrictEqual(["現在の設定\n・ジャンル: AI / 株\n・朝の配信: 08:00\n・夜の配信: 21:00", "メニュー"]);
+    expect(lastTexts()).toStrictEqual(["現在の設定\n・ジャンル: マーケット / 実用AI\n・朝の配信: 08:00\n・夜の配信: 21:00", "メニュー"]);
     await post([pb("help")]);
     expect(lastTexts()[0]).toContain("【XNewsBotの使い方】");
     await post([pb("genre_edit")]);
@@ -513,8 +530,19 @@ describe("詳細", () => {
   it("安定キーで引き、AI解説と評価のボタンを付ける", async () => {
     seedItem({ rank: 3, title: "見出しX" });
     await post([pb("detail:20261119:morning:AI:3")]);
-    expect(lastTexts()).toStrictEqual(["【AI】見出しX\n\n解説\n\n出典\n・架空新聞 https://example.com/a"]);
+    expect(lastTexts()).toStrictEqual([
+      "【実用AI】見出しX\n\n解説\n\n出典\n・架空新聞 https://example.com/a",
+      "この記事の評価: 見出しX",
+    ]);
     const h = await titleHash("見出しX");
+    const msgs = replies().at(-1)!.body.messages;
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0].quickReply).toBeUndefined();
+    const fbButtons = msgs[1].contents.body.contents.at(-1).contents;
+    expect(fbButtons.map((b: any) => [b.style, b.action.label, b.action.data, "displayText" in b.action])).toStrictEqual([
+      ["secondary", "興味あり", `fb:20261119:morning:AI:${h}:good`, false],
+      ["secondary", "興味なし", `fb:20261119:morning:AI:${h}:bad`, false],
+    ]);
     expect(lastQR()).toStrictEqual([
       "explain:20261119:morning:AI:3", `fb:20261119:morning:AI:${h}:good`, `fb:20261119:morning:AI:${h}:bad`,
     ]);
@@ -523,7 +551,7 @@ describe("詳細", () => {
   it("旧ボタンの id 直指定でも引ける(評価ボタンは付けない)", async () => {
     const id = seedItem();
     await post([pb(`detail:${id}`)]);
-    expect(lastTexts()[0]).toContain("【AI】見出し");
+    expect(lastTexts()[0]).toContain("【実用AI】見出し");
     expect(lastQR()).toStrictEqual([`explain:${id}`]);
   });
 
@@ -764,10 +792,11 @@ describe("AI解説", () => {
       expect(lastTexts()[0]).toContain("（残り36通・月末までの朝配信に36通必要）");
     });
 
-    it("朝がオフ・ジャンル無し・設定途中の購読者の分は数えない", async () => {
+    it("朝がオフ・ジャンル無し・停止ジャンルのみ・設定途中の購読者の分は数えない", async () => {
       db.raw.exec("UPDATE subscriber SET morning_enabled = 0");
       seedSub("U2", { enabled_genres: "[]" });
       seedSub("U3", { is_onboarded: 0 });
+      seedSub("U4", { enabled_genres: '["ミーム"]' });
       line.used = { totalUsage: 199 };
       await press();
       expect(dispatches()).toHaveLength(1);

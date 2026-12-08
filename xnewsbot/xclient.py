@@ -409,7 +409,8 @@ def collect(genre: str, settings: Settings | None = None, keys: list[str] | None
             official += _filter_recent(tweets, hours)
             continue
         if ex:
-            tweets = [t for t in tweets if not any(term in (t.get("text") or "") for term in ex)]
+            ex_low = [term.lower() for term in ex]
+            tweets = [t for t in tweets if not any(term in (t.get("text") or "").lower() for term in ex_low)]
         tweets = _filter_engagement(tweets, min_f, mv)
         others += _filter_recent(tweets, hours)
     if plans and len(errors) == len(plans):

@@ -106,6 +106,8 @@ def _load() -> dict[str, dict]:
             "trend_sources": [str(t) for t in g.get("trend_sources", [])],
             "news_max": g.get("news_max"),  # None なら pipeline の既定(NEWS_PER_GENRE)
             "selectable": bool(g.get("selectable", True)),  # false=常時ジャンル(全員に常時配信)
+            "enabled": bool(g.get("enabled", True)),  # false=設定で停止(収集・選択・配信から外す)
+            "merged_into": str(g["merged_into"]) if g.get("merged_into") else None,
             "watch": bool(g.get("watch", False)),  # true=監視アカウントの全投稿を集めるジャンル
             # true=公開フィードに載せず、配信前レビューで除外・統合せず、今日の要点にも入れない
             "private": bool(g.get("private", False)),
@@ -119,24 +121,46 @@ def _load() -> dict[str, dict]:
         }
     if not out:
         raise ValueError(f"genres.toml にジャンルが1つもありません: {GENRES_FILE}")
+    for key, cfg in out.items():
+        target = cfg.get("merged_into")
+        if target is not None and (target == key or target not in out):
+            raise ValueError(f"genres.toml: {key} の merged_into が不正です: {target}")
     return out
 
 
 # 表示順は genres.toml の記載順(dict は挿入順を保持)
 GENRES: dict[str, dict] = _load()
 GENRE_KEYS: list[str] = list(GENRES.keys())
-# オンボーディングで選べるジャンル(selectable=true)
-SELECTABLE_KEYS: list[str] = [k for k in GENRE_KEYS if GENRES[k]["selectable"]]
-# 全員に常時配信する常時ジャンル(selectable=false。2026-10-02 に特大を廃止して現在は空)
-ALWAYS_KEYS: list[str] = [k for k in GENRE_KEYS if not GENRES[k]["selectable"]]
-# 監視アカウントの全投稿を集めるジャンル(watch=true)
-WATCH_KEYS: list[str] = [k for k in GENRE_KEYS if GENRES[k]["watch"]]
-# 公開しないジャンル(private=true)
+# 現在有効なジャンル(enabled=true)
+ENABLED_KEYS: list[str] = [k for k in GENRE_KEYS if GENRES[k]["enabled"]]
+# オンボーディングで選べるジャンル(enabled=true かつ selectable=true)
+SELECTABLE_KEYS: list[str] = [k for k in ENABLED_KEYS if GENRES[k]["selectable"]]
+# 全員に常時配信する常時ジャンル(enabled=true かつ selectable=false。現在は空)
+ALWAYS_KEYS: list[str] = [k for k in ENABLED_KEYS if not GENRES[k]["selectable"]]
+# 監視アカウントの全投稿を集めるジャンル(enabled=true かつ watch=true)
+WATCH_KEYS: list[str] = [k for k in ENABLED_KEYS if GENRES[k]["watch"]]
+# 公開しないジャンル(private=true。停止中も含めて非公開扱い)
 PRIVATE_KEYS: list[str] = [k for k in GENRE_KEYS if GENRES[k]["private"]]
+# 統合済みジャンル -> 統合先キー(例: 暗号資産 -> 株, ロボティクス -> テクノロジー)
+ALIASES: dict[str, str] = {k: v["merged_into"] for k, v in GENRES.items() if v.get("merged_into")}
 
 
 def is_valid_genre(name: str) -> bool:
     return name in GENRES
+
+
+def is_enabled(genre: str) -> bool:
+    return bool(GENRES.get(genre, {}).get("enabled", False))
+
+
+def canonical_genre(genre: str) -> str:
+    """統合済みジャンルなら統合先キー、それ以外はそのまま返す。"""
+    return ALIASES.get(genre, genre)
+
+
+def merged_sources(genre: str) -> list[str]:
+    """genre 本人と、genre へ統合された旧ジャンルキーの列(recent_titles の引き継ぎ用)。"""
+    return [genre] + [k for k, target in ALIASES.items() if target == genre]
 
 
 def is_always(genre: str) -> bool:
@@ -151,10 +175,17 @@ def is_private(genre: str) -> bool:
     return genre in PRIVATE_KEYS
 
 
+def resolve_enabled_genres(enabled: list[str]) -> list[str]:
+    """購読者の enabled_genres を現在有効なキーへ解決して表示順(ENABLED_KEYS 順)で返す。
+    統合済みキー(merged_into あり)は統合先へ引き継ぎ、停止中(enabled=false)は除く。"""
+    chosen = {canonical_genre(g) for g in enabled}
+    return [g for g in ENABLED_KEYS if g in chosen]
+
+
 def display_genres(enabled: list[str]) -> list[str]:
-    """配信に出すジャンルを表示順で返す: 常時ジャンル + 購読ジャンル(重複排除)。"""
-    chosen = set(enabled) | set(ALWAYS_KEYS)
-    return [g for g in GENRE_KEYS if g in chosen]
+    """配信に出すジャンルを表示順で返す: 常時ジャンル + 解決済み購読ジャンル(重複排除)。"""
+    chosen = set(resolve_enabled_genres(enabled)) | set(ALWAYS_KEYS)
+    return [g for g in ENABLED_KEYS if g in chosen]
 
 
 def keywords(genre: str) -> list[str]:

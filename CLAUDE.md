@@ -40,8 +40,8 @@ X(Twitter) 発ニュースを Claude Code でキュレーションし LINE Bot �
   **1回の配信で3通**。メッセージを分けて push を2回に分けると倍になる。速報を日次5件で回した結果 18通/日 → 11日で枯渇し、
   2026-07-22〜31 の10日間は全 push が 429 で不着だった。新しい送信経路を足すときは必ずこの計算をする。
   残枠は `GET /v2/bot/message/quota/consumption`、日別実績は `GET /v2/bot/insight/message/delivery?date=YYYYMMDD` で確認できる（無料）。
-  要点バブルの末尾に「X取得 今回/残りクレジット・あと約N日」と「LINE 今月 残り N/200通（今回3通）」を毎回出す（10-02 追加。
-  X は収集前後の残高差 `pipeline.compute_x_usage`→`XUsageSnapshot`、LINE は push 直前に `LineMessenger.fetch_quota`。取得失敗は行を出さないだけ）。
+  要点バブルの末尾に「残り使用量」（X 残7日未満・X 残高 70,000 クレジット未満・X の残高取得失敗・LINE 残7回未満）は **警告が出る時だけ** 出す（12-08 改訂。普段の朝は出さない。
+  X は収集前後の残高差 `pipeline.compute_x_usage`→`XUsageSnapshot`、LINE は push 直前に `LineMessenger.fetch_quota`）。
 - **速報リアルタイム配信**（2026-07-02 追加・2026-08-02 停止, `scripts/monitor_breaking.py` / `-breaking` plist）: 無料(Google ニュースRSS+GDELT補助)で
   速報を検出し「今のグループ」(DB `subscriber.push_to` のグループ)へ即 push。乱造防止=重複排除(SQLite `breaking_sent`)+日次上限
   (`breaking_max_per_day`,既定5=LINE無料枠200通/月を守る)+鮮度窓 の3重。積極度=`breaking_level`(strict/medium/broad)。
@@ -66,27 +66,25 @@ X(Twitter) 発ニュースを Claude Code でキュレーションし LINE Bot �
     売買代金上位の銘柄に出たときだけ。株探・Yahoo・Google が取れなくても残りで続ける。
     米国は時価総額 500億ドル以上(Nasdaq は Python の接続を 403 で弾くので curl で取る。11-11 判明)。決算サプライズ=前営業日の決算で株価が大きく動いた銘柄(日本: 株探 PTS ±5%以上かつ決算/修正の見出しあり、
     米国: Yahoo chart の時間外・当日)。raw の `earnings_surprises` でも渡す。株探は直列・0.3秒間隔・fetch 開始から90秒で打ち切り。
-  - 仮想通貨はキー「暗号資産」・表示名「仮想通貨」。「話題」「論文」ジャンルは 11-20 に廃止(本人の決定。trends.py の alphaXiv 取得等は呼ばれないまま残っている)。
-  - 再掲防止: 直近3日の配信見出しを raw の `recent_titles` で渡し、続報だけ採る。RPA ジャンルは 10-01 に廃止。
-  - ロボティクス(11-20 追加): ロボット全般とサーボモーター等の部品。テクノロジーからロボットを分けた。
-  - ミーム(11-21 追加・同日改訂): 日本と海外でいま流行っているミーム(大バズでなくてよい。ちいかわ等のキャラのネタも。本人が Grok の一覧を基準に指定)。
-    主な取得元は `xnewsbot/memes.py`(trend_sources "meme_search"): claude(sonnet・WebSearch/WebFetch のみ、`ops/meme_search_prompt.md`)が
-    日本・海外を別々に並列で調べて各10〜15件の一覧を作り(約3分)、ミームごとに twitterapi.io で直近72時間の人気投稿を引いて裏付けを付ける。
-    補助に X のいいねの多い投稿(日本語1万・英語5万以上)・語のクエリ・Know Your Meme の RSS・Yahoo 急上昇語。
-    毎日は新しく流行り出したものだけ(14日の再掲防止)、月曜は流行っているもの全部(weekly_recap=mon。月曜は配信済み URL でも調査の候補を残す)。
-  - 競合(11-20 追加): 本人が関わる AIx ONE の競合の動き。探す語・競合名・事業の説明は公開しないので、非公開リポ xnewsbot-cloud の
+  - ジャンル構成（2026-12-08 A2 刷新）: 公開ニュースは3本柱 **マーケット（key=`株`）／実用AI（key=`AI`）／テック・ロボ（key=`テクノロジー`）** に統合（目安 合計18〜22件）。
+    既存 DB・購読者設定を壊さないよう代表3キーを維持して `label` で表示名を変え、`暗号資産`（`merged_into="株"`）・`ロボティクス`（`merged_into="テクノロジー"`）・`ミーム` は `config/genres.toml` で `enabled = false` に設定（コード `memes.py`・`trends.py` は残置）。
+    `display_genres` / `resolve_enabled_genres` が既存購読者の設定を自動で3本柱へ解決し、`_recent_titles` も移行期の吸収元見出しを合流させる。
+    AI の `openrouter_models` / `hf_models` / マイナー `x_queries` は停止し、`news_max` を 40 に戻した。マーケットは日本株材料（業績修正・自社株買い・TOB・NHK/Yahoo経済・Google ニュース先頭8語）を厚くした。
+  - 再掲防止: 直近3日の配信見出しを raw の `recent_titles` で渡し、新事実のある続報だけ採る（「〜続く」は禁止）。
+  - 競合(11-20 追加・現状維持): 本人が関わる AIx ONE の競合の動き。探す語・競合名・事業の説明は公開しないので、非公開リポ xnewsbot-cloud の
     `private/`(genres.toml=公開側の同じ key に足す設定、aixone.md=説明と競合一覧)に置き、Actions が `XNEWS_PRIVATE_DIR` で読む。
     新着だけ出す(直近60日に配信した URL・見出しと同じ話は除く、`dedupe_days`)。0件の日は1通目に「競合 新しい動きなし」の1行(`empty_note`)、
     月曜は配列の先頭に組織ごとの「今週の競合まとめ」(`weekly_recap`、raw の `recaps`)。`private = true` のジャンルは公開フィード・
     配信前レビューの除外/統合・今日の要点から外れる。競合一覧の正本は ~/Project/aix-one/docs/competitor-research/。
-  - 監視アカウント(10-02 追加, `xnewsbot/watch.py`、genres.toml の `watch = true`): 管理画面で登録した X アカウントの
+  - 監視アカウント(10-02 追加・現状維持, `xnewsbot/watch.py`、genres.toml の `watch = true`): 管理画面で登録した X アカウントの
     前回配信以降の投稿(RT・他人への返信を除く)を、候補があれば必ず独立の組でキュレーションする。
     取得期間は DB 横の `watch_state.json`。配信日の最初の取り込みだけ前進(同日の今すぐ更新では進めない)。
-- LINE の段組み(11-11 改訂、横スクロールは本人が「醜い」と却下): 1通=縦に長い1枚のバブル(28KB まで)。1通目=要点(目次は 11-19 に廃止)＋
+- LINE の段組み(2026-12-08 B1 刷新、横スクロールは本人が「醜い」と却下): 1通=縦に長い1枚のバブル(28KB まで)。1通目=要点(目次は廃止・残り使用量は警告時のみ)＋
   マーケット(市況・予定・決算予定・決算サプライズ)。マーケットが要点の下に入らない日は独立した2通目になる。
-  以降=原則1ジャンル1通(中は大きいニュース→注目→その他の見出し)。通数が足りない日だけ隣のジャンルを1通にまとめ、
-  それでも入らない分は見出しを削って「ほか N 件は省略」。ジャンルのニュースは要約を出さず見出し＋出典行＋「›」だけで、
-  タップで詳細(解説)を開く(11-19 本人「解説は要らない、タイトルだけ」)。大きいニュース=灰色の札、注目=太字、その他=細字。ジャンルの色帯ヘッダーは 11-20 に廃止し、各ジャンルの一番上の1件の左にだけジャンル色の小さな印(AI・株・仮・ロ・競 等)を付ける(全行に付けたら本人「キモい」)。見出しは幅36以内(全角1・英数字0.5、`ops/curate_prompt.md`)で2行まで、LINE 側も maxLines 2 で3行目を切る(11-20 本人「1行は短すぎて分からない。2行が限界、3行は無し」)。1回の push は最大5通のまま。「特大」ジャンルは 10-02 に廃止し話題へ統合。
+  以降=原則1ジャンル1通（新聞風にすっきり: 先頭に左寄せの色文字ジャンル名＋極細の横線1本。灰色札・「注目／その他の見出し」小見出し・20px四角バッジ・一覧の「評価する」と「›」は廃止）。
+  重要(`big`)=太字／通常(`small`)=細字の2段のみで、**`big` が0件のジャンルを強制的に `big` に上げない**。
+  通数が足りない日だけ隣のジャンルを1通にまとめ、それでも入らない分は通常記事を末尾から削って「ほか N 件は省略」。
+  ジャンルのニュースは要約を出さず見出し(幅36以内・maxLines 2)＋出典行だけで、タップで詳細(解説・AI解説・評価ボタン)を開く。1回の push は最大5通のまま。
 - AI解説(10-02): LINE の詳細のクイックリプライと Web のボタンから、ヘッドレス `claude --model sonnet`(WebSearch)で記事ごとに作る
   (`xnewsbot/explain.py`、`ops/explain_prompt.md`)。作成後は押した人のトークへ push(1通×人数)。
 - **公開フィード**（11-05 追加, `scripts/publish_feed.py`）: 朝の配信後に全ジャンルを静的ファイルに書き出し、公開リポ
@@ -98,9 +96,9 @@ X(Twitter) 発ニュースを Claude Code でキュレーションし LINE Bot �
   ingest の前に Codex(`gpt-6.1-sol`・high・read-only・ツール無し)が全ジャンル横断で「除外・統合」を出し、curated を書き換える。
   組をまたぐ重複もここで消える。失敗・タイムアウト(900秒)・60%超の削除提案は未レビューのまま配信(fail-open)。
   結果はログに「Codex レビュー: N→M件」、明細は `~/Library/Logs/xnewsbot-review/<日付>_<slot>.json`。止めるには `XNEWS_REVIEW=0`。
-- **ニュースの評価**（10-30 追加, `xnewsbot/feedback.py`・DB `newsfeedback`）: LINE の各行の右端「評価する」→「興味あり／興味なし」
-  (postback `rate:<記事キー>`・`fb:<記事キー>:good|bad`、キーは詳細と同じ安定キー。返事は reply=無料)。管理画面にも同じボタン。
-  グループ全員分をまとめて集計し、直近90日・各40件を raw の `preferences` でキュレーションに渡す(`ops/curate_prompt.md` の規則7)。
+- **ニュースの評価**（10-30 追加・12-08 改訂, `xnewsbot/feedback.py`・DB `newsfeedback`）: LINE 一覧の「評価する」は廃止し、記事をタップした先の詳細返信（2通目の控えめな評価バブル。LINE の PC 版でも押せる。スマホはクイックリプライも）の「興味あり／興味なし」へ一本化
+  (postback `fb:<記事キー>:good|bad`。過去履歴の `rate:<記事キー>` も引き続き受信可。返事は reply=無料)。管理画面にも同じボタン。
+  グループ全員分をまとめて集計し、直近90日・各40件を raw の `preferences` でキュレーションに渡す(`ops/curate_prompt.md`)。
 - **配信は 1日1回・朝08:00 のみ**（2026-06-24 にコスト節約で夜21:00 スロットを停止）。夜スロットのコード/UIトグル
   (evening_enabled) は残してあり、`-deliver` plist の StartCalendarInterval に 20:45 dict を戻せば再開できる。
 - 配信時刻を変えるときは **plist の StartCalendarInterval（45分前）と `ops/deliver.sh` の MORNING_HHMM（定刻）の両方**を更新。

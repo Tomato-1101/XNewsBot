@@ -41,7 +41,8 @@ from xnewsbot import line_client as lc  # noqa: E402
 from xnewsbot import newsfeeds as nf  # noqa: E402
 from xnewsbot.config import get_settings  # noqa: E402
 from xnewsbot.db import get_session, init_db  # noqa: E402
-from xnewsbot.genres import ALWAYS_KEYS, GENRE_KEYS, keywords  # noqa: E402
+from xnewsbot.genres import (ALWAYS_KEYS, ENABLED_KEYS, is_enabled, keywords,  # noqa: E402
+                             resolve_enabled_genres)
 from xnewsbot.models import Subscriber  # noqa: E402
 
 # 見出しに含まれれば「速報級」とみなす強マーカー(strict でも通す)。
@@ -278,22 +279,21 @@ def resolve_group(settings) -> str | None:
 
 
 def target_genres(settings) -> list[str]:
-    """監視対象ジャンル = オンボード済み購読者の有効ジャンルの和集合(表示順)。
+    """監視対象ジャンル = オンボード済み購読者の有効ジャンルの和集合(解決済み・表示順)。
 
     「特大」など常時ジャンルの汎用キーワード(速報/ニュース/発表/会見)は何でも拾い
     ノイズ源になるため、監視ではトピックの明確な選択ジャンルだけを対象にする。
-    購読者未登録時は全選択ジャンルにフォールバック(常時ジャンルは除く)。
+    統合済み・停止中のジャンルは解決・除外し、購読者未登録時は有効ジャンルにフォールバック。
     """
     init_db()
-    seen: set[str] = set()
+    seen: list[str] = []
     with get_session() as session:
         subs = session.exec(
             select(Subscriber).where(Subscriber.is_onboarded == True)).all()  # noqa: E712
         for s in subs:
-            seen.update(s.enabled_genres)
-    seen -= set(ALWAYS_KEYS)
-    ordered = [g for g in GENRE_KEYS if g in seen]
-    return ordered or [g for g in GENRE_KEYS if g not in ALWAYS_KEYS]
+            seen.extend(s.enabled_genres)
+    ordered = [g for g in resolve_enabled_genres(seen) if g not in ALWAYS_KEYS]
+    return ordered or [g for g in ENABLED_KEYS if g not in ALWAYS_KEYS]
 
 
 def collect_candidates(genres: list[str]) -> list[tuple[str, "nf.FeedItem"]]:
@@ -301,10 +301,15 @@ def collect_candidates(genres: list[str]) -> list[tuple[str, "nf.FeedItem"]]:
 
     Google ニュースは関連の薄い記事も返すため、見出しにそのジャンルのキーワードを
     実際に含むものだけ残す(トピック整合=誤爆・ノイズを減らす)。
+    統合済み・停止中のジャンルやキーワードが空のジャンルは飛ばす。
     """
     out: list[tuple[str, nf.FeedItem]] = []
     for g in genres:
+        if not is_enabled(g):
+            continue
         kws = keywords(g)
+        if not kws:
+            continue
         query_terms = kws[:MAX_QUERY_TERMS]
         query = "(" + " OR ".join(query_terms) + ")" if len(query_terms) > 1 else query_terms[0]
         for item in nf.google_news(query, within_hours=1):

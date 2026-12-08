@@ -22,7 +22,7 @@ from sqlmodel import Session, select
 
 from . import digest, explain, feedback, mockdata, quota
 from . import line_client as lc
-from .genres import GENRE_KEYS, SELECTABLE_KEYS
+from .genres import SELECTABLE_KEYS, canonical_genre, resolve_enabled_genres
 from .models import SLOT_LABEL, GenreDigest, NewsItem, Subscriber
 
 log = logging.getLogger("xnewsbot.onboarding")
@@ -118,7 +118,7 @@ def handle_event(
 
 def _start_onboarding(session, messenger, sub: Subscriber, reply_token: str) -> None:
     sub.onboarding_step = "genres"
-    sub.pending_genres = list(sub.enabled_genres) if sub.is_onboarded else []
+    sub.pending_genres = resolve_enabled_genres(sub.enabled_genres) if sub.is_onboarded else []
     _save(session, sub)
     welcome = lc.text_spec(
         "友だち追加ありがとうございます！\nXから毎日その日のニュースをお届けします。\n"
@@ -242,7 +242,12 @@ def _handle_postback(session, messenger, sub: Subscriber, data: str, reply_token
     if data.startswith("genre:"):
         key = data.split(":", 1)[1]
         if key in SELECTABLE_KEYS:
-            pending = list(sub.pending_genres)
+            # 編集途中に統合済み・停止済みの旧キーが残っていても正しく付け外しできるよう canonical に正規化
+            pending: list[str] = []
+            for g in sub.pending_genres:
+                t = canonical_genre(g)
+                if t in SELECTABLE_KEYS and t not in pending:
+                    pending.append(t)
             if key in pending:
                 pending.remove(key)
             else:
@@ -257,14 +262,15 @@ def _handle_postback(session, messenger, sub: Subscriber, data: str, reply_token
         messenger.reply(reply_token, [lc.genre_select_spec(sub.pending_genres)])
 
     elif data == "genre_done":
-        if not sub.pending_genres:
+        resolved = resolve_enabled_genres(sub.pending_genres)
+        if not resolved:
             messenger.reply(reply_token, [
                 lc.text_spec("少なくとも1つのジャンルを選んでください。"),
                 lc.genre_select_spec(sub.pending_genres),
             ])
             return
-        # 表示順を GENRE_KEYS に合わせて確定
-        sub.enabled_genres = [g for g in GENRE_KEYS if g in sub.pending_genres]
+        # 有効なジャンルを表示順(ENABLED_KEYS 順)に揃えて確定
+        sub.enabled_genres = resolved
         if sub.is_onboarded:
             sub.onboarding_step = "done"
             _save(session, sub)
@@ -275,8 +281,9 @@ def _handle_postback(session, messenger, sub: Subscriber, data: str, reply_token
         else:
             sub.onboarding_step = "morning"
             _save(session, sub)
+            labels = " / ".join(lc._genre_label(g) for g in sub.enabled_genres)
             messenger.reply(reply_token, [
-                lc.text_spec("ジャンルを設定しました: " + " / ".join(sub.enabled_genres)),
+                lc.text_spec("ジャンルを設定しました: " + labels),
                 lc.time_select_spec("morning"),
             ])
 
@@ -297,7 +304,7 @@ def _handle_postback(session, messenger, sub: Subscriber, data: str, reply_token
 
     elif data == "genre_edit":
         sub.onboarding_step = "genres"
-        sub.pending_genres = list(sub.enabled_genres)
+        sub.pending_genres = resolve_enabled_genres(sub.enabled_genres)
         _save(session, sub)
         messenger.reply(reply_token, [lc.genre_select_spec(sub.pending_genres)])
 
@@ -351,7 +358,7 @@ def _handle_detail(session, messenger, payload: str, reply_token: str) -> None:
         messenger.reply(reply_token, [lc.text_spec(
             "この記事は見つかりませんでした(配信が更新された可能性があります)。")])
         return
-    messenger.reply(reply_token, [lc.detail_spec(item, payload.strip())])
+    messenger.reply(reply_token, lc.detail_specs(item, payload.strip()))
 
 
 EXPLAIN_RUNNING_MSG = "いま作成中です。届かないときは、少し後にもう一度押すとすぐ表示します。"
@@ -575,10 +582,10 @@ def _apply_slot_time(session, messenger, sub: Subscriber, slot: str,
 def _help_spec() -> dict:
     return lc.text_spec(
         "【XNewsBotの使い方】\n"
-        "毎日、設定した時間に X(Twitter)から集めたニュースをお届けします。\n"
-        "・1通目: 今日の要点・市況（仮想通貨を含む）・今日の予定（経済指標や決算など）・残り使用量\n"
-        "・2通目から: ジャンルごとのニュースの見出し。見出しをタップすると解説が出ます\n"
-        "・ジャンルは「仮想通貨」「ロボティクス」なども選べます\n\n"
+        "毎日、設定した時間に X(Twitter)やニュースから集めた記事をお届けします。\n"
+        "・1通目: 今日の要点・市況（仮想通貨を含む）・今日の予定（経済指標や決算など）\n"
+        "・2通目から: ジャンルごとのニュース見出し（重要=太字／通常=細字）。見出しをタップすると詳細・評価・AI解説が出ます\n"
+        "・3本柱は「マーケット」「実用AI」「テック・ロボ」です\n\n"
         "「メニュー」と送ると、ジャンルや朝/夜の時刻をいつでも変更できます。",
         lc.menu_quick_reply(),
     )
