@@ -372,3 +372,56 @@ def test_claude_reviewer_missing_cli(monkeypatch):
     monkeypatch.setattr(rd.shutil, 'which', lambda name: None)
     with pytest.raises(RuntimeError, match='Claude CLIが見つからない'):
         rd.run_claude('p', 1)
+
+
+def test_build_input_includes_public_counts_only_for_three_pillars(raw, curated):
+    """レビュー入力 JSON の public_counts は公開3本柱(株・AI・テクノロジー)だけを合計する。"""
+    curated['genres']['株'] = [item('日経平均上昇', 'small', 60, ['株'])]
+    curated['genres']['ビジネス'] = [item('ビジネス記事', 'small', 50, ['ビジネス'])]
+    curated['genres']['競合'] = [item('競合A', 'small', 50, ['競合']), item('競合B', 'small', 50, ['競合'])]
+    curated['genres']['監視アカウント'] = [item('監視投稿', 'small', 50, ['監視アカウント'])]
+    inp = rd.build_input(raw, curated)
+    assert inp['public_counts'] == {
+        'total': 6,
+        'by_genre': {'AI': 3, 'テクノロジー': 2, '株': 1},
+    }
+    for non_pillar in ('ロボティクス', 'ビジネス', '競合', '監視アカウント'):
+        assert non_pillar not in inp['public_counts']['by_genre']
+
+
+def test_cli_logs_dropped_and_merged_titles_to_stderr_without_body(tmp_path, raw, curated):
+    """外した記事・まとめた記事の見出しと理由を配信ログ(stderr)に出し、要約や詳細の本文は出さない。"""
+    curated['genres']['AI'][0]['detail'] = '秘密の詳細本文XYZ'
+    curated['genres']['AI'][1]['summary'] = '秘密の要約本文ABC'
+    answer = {
+        'drop': [{'id': 'AI/1', 'reason': '運用者向け脆弱性'}],
+        'merge': [{'into': 'AI/0', 'from': ['テクノロジー/0'], 'summary': '統合後の新要約DEF',
+                   'detail': '統合後の新詳細GHI'}],
+    }
+    raw_p, cur_p, rep_p = tmp_path / 'raw.json', tmp_path / 'cur.json', tmp_path / 'rep' / 'r.json'
+    raw_p.write_text(json.dumps(raw, ensure_ascii=False))
+    cur_p.write_text(json.dumps(curated, ensure_ascii=False))
+    fake = tmp_path / 'fake_codex.py'
+    fake.write_text(FAKE)
+    ans = tmp_path / 'answer.txt'
+    ans.write_text(json.dumps(answer, ensure_ascii=False))
+    env = {'PATH': '/usr/bin:/bin', 'XNEWS_REVIEW_CMD': f'{sys.executable} {fake}',
+           'FAKE_LOG': str(tmp_path / 'fake.log'), 'FAKE_ANSWER': str(ans)}
+    run = subprocess.run([sys.executable, str(SCRIPT), '--raw', str(raw_p), '--curated', str(cur_p),
+                          '--report', str(rep_p)], env=env, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0
+    assert run.stdout.strip() == 'Codex レビュー: 6→4件（除外1・統合1）'
+    assert 'レビュー除外 [AI]: AIの小ネタ（理由: 運用者向け脆弱性）' in run.stderr
+    assert 'レビュー統合 [AI]: OpenAIが資金調達 ← [テクノロジー] OpenAI資金調達の別記事' in run.stderr
+    for secret in ('秘密の詳細本文XYZ', '秘密の要約本文ABC', '統合後の新要約DEF', '統合後の新詳細GHI'):
+        assert secret not in run.stderr and secret not in run.stdout
+
+
+def test_format_detail_lines_truncates_long_reason_to_80_chars():
+    """除外理由ログの reason は80字で切る。"""
+    long_reason = 'あ' * 120
+    lines = rd.format_detail_lines({
+        'dropped': [{'genre': 'AI', 'title': '見出し', 'reason': f'  {long_reason}\n改行あり  '}],
+        'merged': [],
+    })
+    assert lines == [f'  レビュー除外 [AI]: 見出し（理由: {"あ" * 80}）']

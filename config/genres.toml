@@ -16,8 +16,11 @@
 #               Google ニュース(英語・米国)の検索にも先頭 GN_QUERY_TERMS(8) 語を使います。空なら英語は集めない。
 # - accounts  : 任意。公式・一次情報の X ハンドル(@ なし)。"(from:A OR from:B ...)" で直近24hを
 #               いいね下限なしで集め、候補の先頭に置く(official=true)。
-# - feeds     : 任意。直取り RSS/Atom/RDF。{ url, name, filter } の配列。
+# - feeds     : 任意。直取り RSS/Atom/RDF。{ url, name, filter, hours } の配列。
 #               filter=true は keywords/keywords_en のどれかを見出し・概要に含む項目だけ採用(総合媒体用)。
+#               hours は任意でそのフィードだけの取得時間(省略時は既定の collect_hours=24)。
+# - gn_queries_ja / gn_queries_en: 任意。Google ニュースの追加検索クエリ。{ terms = [...], max = 8 } の配列。
+#               keywords の先頭8語とは別枠で取得したいサブ領域(日本株個別材料など)に使う。
 # - x_queries : 任意。キーワードを使わない X の生クエリ。{ query, max, min_faves } の配列。
 #               query に直近の窓(within_time)を足して投げ、いいね下限 min_faves はクライアント側でも
 #               確定的に効かせる。max は取得上限(管理UIの上限も効く)。
@@ -56,19 +59,25 @@ key = "株"
 label = "マーケット"
 news_max = 50
 note = "日本株の材料を厚く、米国株・マクロ・為替金利・地政学・主要仮想通貨相場を1柱で扱う(旧「株」+「暗号資産」相場を統合 2026-12-08)。"
-# 先頭8語が Google ニュース日本語検索に使われるため、日本株材料・日銀・為替・米国株・BTC を網羅する順に配置
+# 先頭8語が Google ニュース日本語の主クエリに使われる(日米市況・日銀・為替・金利・暗号資産)。
+# 日本株の個別材料は gn_queries_ja で別枠検索する(ビッグワードに押し出されないように)。
 keywords = [
-  "日経平均", "東証", "日銀", "円安", "上方修正", "自社株買い", "米国株", "ビットコイン",
-  "下方修正", "TOB", "決算発表", "半導体株", "TOPIX", "株価",
+  "日経平均", "東証", "日銀", "円安", "米国株", "ビットコイン", "暗号資産", "長期金利",
+  "上方修正", "下方修正", "業績修正", "自社株買い", "TOB", "増配", "減配", "決算", "営業利益",
+  "半導体株", "TOPIX", "株価",
   "NYダウ", "ナスダック", "S&P500", "利上げ", "利下げ", "FRB", "FOMC", "米雇用統計",
-  "長期金利", "円高", "原油", "地政学", "ビットコインETF", "ステーブルコイン", "仮想通貨",
+  "円高", "原油", "地政学", "ステーブルコイン", "仮想通貨",
+  "イーサリアム", "ソラナ", "XRP",
   "不正流出", "ハッキング", "金融庁", "行政処分",
+]
+gn_queries_ja = [
+  { terms = ["上方修正", "下方修正", "業績修正", "自社株買い", "TOB", "増配", "減配", "半導体株"], max = 8 },
 ]
 keywords_en = [
   "Nikkei", "Bank of Japan", "S&P 500", "Federal Reserve", "stock market", "earnings", "Bitcoin", "crude oil",
   "Wall Street", "Nasdaq", "Dow Jones", "FOMC", "Treasury yields", "CPI",
-  "Bitcoin ETF", "stablecoin", "geopolitics",
-  "crypto hack", "crypto exploit", "crypto regulation", "CFTC", "SEC charges",
+  "stablecoin", "Ethereum", "Solana", "USDC", "geopolitics",
+  "crypto hack", "crypto regulation", "CFTC", "SEC charges",
 ]
 exclude = [
   "必ず儲かる", "稼げる", "LINE登録", "無料公開", "無料配布", "推奨銘柄", "爆上げ", "プレゼント企画",
@@ -103,13 +112,14 @@ min_faves = 200
 min_faves_en = 500
 news_max = 40
 note = "読者が毎日使う AI ツールの料金・仕様変更、主要モデル、AI 事業に効く話に絞る(無名モデル登録一覧・学術論文・リークは外す 2026-12-08)。"
+# 先頭8語が Google ニュース検索に使われる(Claude は Claude Code も包含。Codex・GitHub Copilot を含める)
 keywords = [
-  "ChatGPT", "Claude", "Gemini", "OpenAI", "Anthropic", "Claude Code", "Cursor", "AIエージェント",
-  "Codex", "生成AI", "GitHub Copilot", "DeepSeek", "Grok", "AI規制", "LLM",
+  "ChatGPT", "Claude", "Gemini", "OpenAI", "Anthropic", "Codex", "Cursor", "GitHub Copilot",
+  "Claude Code", "AIエージェント", "生成AI", "DeepSeek", "Grok", "AI規制", "LLM",
 ]
 keywords_en = [
-  "OpenAI", "ChatGPT", "Anthropic", "Claude", "Google Gemini", "Cursor", "AI agent", "Claude Code",
-  "Codex", "DeepMind", "frontier model", "DeepSeek", "GitHub Copilot", "AI regulation",
+  "OpenAI", "ChatGPT", "Anthropic", "Claude", "Google Gemini", "Codex", "Cursor", "GitHub Copilot",
+  "Claude Code", "AI agent", "DeepMind", "frontier model", "DeepSeek", "AI regulation",
 ]
 exclude = ["必ず買い", "銘柄", "株主優待", "100株", "上場来高値"]
 accounts = [
@@ -143,15 +153,21 @@ key = "テクノロジー"
 label = "テック・ロボ"
 news_max = 45
 note = "生活・仕事・安全に関わる大型テック(セキュリティ・障害・半導体・宇宙・EV/自動運転)とロボティクス(量産・実運用・買収)を統合(2026-12-08)。"
+# 先頭8語が Google ニュース日本語の主クエリに使われる(ロボ・自動運転・半導体・宇宙を優先)。
+# 大規模障害・情報漏えい等のセキュリティ系は gn_queries_ja で件数上限付き(max=4)の別枠にする。
 keywords = [
-  "半導体", "サイバー攻撃", "情報漏えい", "ロボット", "ヒューマノイド", "自動運転", "SpaceX", "フィジカルAI",
-  "TSMC", "ラピダス", "脆弱性", "ランサムウェア", "大規模障害", "人型ロボット", "産業用ロボット",
+  "ロボット", "ヒューマノイド", "自動運転", "フィジカルAI", "半導体", "TSMC", "ラピダス", "SpaceX",
+  "人型ロボット", "産業用ロボット", "協働ロボット", "自律走行", "ファナック", "安川電機", "ドローン配送",
+  "サイバー攻撃", "情報漏えい", "脆弱性", "ランサムウェア", "大規模障害",
   "iPhone", "Android", "電気自動車", "量子コンピュータ", "宇宙開発",
 ]
+gn_queries_ja = [
+  { terms = ["大規模障害", "情報漏えい", "サイバー攻撃", "ランサムウェア"], max = 4 },
+]
 keywords_en = [
-  "semiconductor", "cybersecurity", "data breach", "humanoid robot", "robotics", "autonomous vehicle", "SpaceX", "physical AI",
-  "TSMC", "Starship", "ransomware", "zero-day", "electric vehicle", "quantum computing",
-  "Boston Dynamics", "Unitree", "Figure AI", "Tesla Optimus",
+  "humanoid robot", "robotics", "autonomous vehicle", "physical AI", "semiconductor", "TSMC", "SpaceX", "Boston Dynamics",
+  "Unitree", "Figure AI", "Tesla Optimus", "Starship", "electric vehicle", "quantum computing",
+  "cybersecurity", "data breach", "ransomware", "zero-day",
 ]
 exclude = [
   "必ず買い", "銘柄", "プレゼント企画", "ガチャ",
@@ -173,9 +189,9 @@ feeds = [
   { url = "https://pc.watch.impress.co.jp/data/rss/1.0/pcw/feed.rdf", name = "PC Watch", filter = true },
   { url = "https://xtech.nikkei.com/rss/index.rdf", name = "日経クロステック" },
   { url = "https://techcrunch.com/feed/", name = "TechCrunch", filter = true },
-  { url = "https://www.therobotreport.com/feed/", name = "The Robot Report" },
-  { url = "https://spectrum.ieee.org/feeds/topic/robotics.rss", name = "IEEE Spectrum" },
-  { url = "https://newatlas.com/robotics/index.rss", name = "New Atlas" },
+  { url = "https://www.therobotreport.com/feed/", name = "The Robot Report", hours = 48 },
+  { url = "https://spectrum.ieee.org/feeds/topic/robotics.rss", name = "IEEE Spectrum", hours = 48 },
+  { url = "https://newatlas.com/robotics/index.rss", name = "New Atlas", hours = 48 },
   { url = "https://rss.itmedia.co.jp/rss/2.0/monoist.xml", name = "MONOist", filter = true },
 ]
 

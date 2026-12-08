@@ -23,12 +23,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from curate_fallback import validate  # noqa: E402  (ingest 前と同じ検証を適用後にもかける)
 
-from xnewsbot.genres import is_private  # noqa: E402
+from xnewsbot.genres import is_private, is_public_pillar  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = 900          # 15分。deliver.sh の LOCK_STALE_SEC はこの分を見込んでいる
 MAX_DROP_RATIO = 0.6   # これを超えて外そうとしたら Codex の故障とみなす
 SMALL_SUMMARY_MAX = 100  # curate_prompt.md「書き方」: small の summary は100字以内
+REASON_LOG_MAX = 80    # 配信ログに出す除外理由の最大文字数
 
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["drop", "merge"],
@@ -47,7 +48,10 @@ SCHEMA = {
 
 def build_input(raw: dict, curated: dict) -> dict:
     items = []
+    by_genre: dict[str, int] = {}
     for genre, arr in curated["genres"].items():
+        if is_public_pillar(genre):
+            by_genre[genre] = len(arr)
         for i, it in enumerate(arr):
             row = {"id": f"{genre}/{i}", "title": it.get("title", ""), "summary": it.get("summary", ""),
                    "importance": it.get("importance"), "score": it.get("score"), "genres": it.get("genres", [])}
@@ -56,8 +60,12 @@ def build_input(raw: dict, curated: dict) -> dict:
                 row["detail"] = it["detail"]
             items.append(row)
     prefs = raw.get("preferences") if isinstance(raw.get("preferences"), dict) else {}
-    return {"items": items, "recent_titles": raw.get("recent_titles") or {},
-            "preferences": {"good": prefs.get("good") or [], "bad": prefs.get("bad") or []}}
+    return {
+        "public_counts": {"total": sum(by_genre.values()), "by_genre": by_genre},
+        "items": items,
+        "recent_titles": raw.get("recent_titles") or {},
+        "preferences": {"good": prefs.get("good") or [], "bad": prefs.get("bad") or []},
+    }
 
 
 def build_prompt(raw: dict, curated: dict) -> str:
@@ -319,6 +327,26 @@ def review(raw: dict, curated: dict, timeout: int = TIMEOUT) -> tuple[dict | Non
     return result, report, line
 
 
+def format_detail_lines(report: dict) -> list[str]:
+    """配信ログ(stderr → deliver.log → GitHub Actions 標準出力)へ出す除外・統合の明細行。
+    見出しと理由だけを1行ずつ出し、本文や要約の全文は含めない。"""
+    def one_line(s: object) -> str:
+        return " ".join(str(s or "").split())
+
+    lines: list[str] = []
+    for d in report.get("dropped") or []:
+        g = one_line(d.get("genre"))
+        t = one_line(d.get("title"))
+        r = one_line(d.get("reason"))[:REASON_LOG_MAX]
+        lines.append(f"  レビュー除外 [{g}]: {t}（理由: {r}）" if r else f"  レビュー除外 [{g}]: {t}")
+    for m in report.get("merged") or []:
+        into = m.get("into") or {}
+        ig, it = one_line(into.get("genre")), one_line(into.get("title"))
+        srcs = " / ".join(f"[{one_line(f.get('genre'))}] {one_line(f.get('title'))}" for f in (m.get("from") or []))
+        lines.append(f"  レビュー統合 [{ig}]: {it} ← {srcs}")
+    return lines
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--raw", required=True)
@@ -347,6 +375,8 @@ def main() -> None:
         line += f"（report を書けず: {e}）"
     if reviewer() == "claude":
         line = line.replace("Codex", "Claude")  # ログで誰が見たか分かるように
+    for detail_line in format_detail_lines(report):
+        print(detail_line, file=sys.stderr)
     print(line)
 
 

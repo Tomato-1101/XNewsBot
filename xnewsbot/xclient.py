@@ -23,8 +23,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .config import Settings, get_settings
-from .genres import (accounts, exclude_accounts, excludes, keywords, keywords_en,
-                     min_faves, min_faves_en, x_queries)
+from .genres import (accounts, exclude_accounts, excludes, is_private, is_public_pillar,
+                     is_watch, keywords, keywords_en, min_faves, min_faves_en, x_queries)
 
 BASE_URL = "https://api.twitterapi.io/twitter/tweet/advanced_search"
 KEY_FILE = Path(__file__).resolve().parent.parent / ".key"
@@ -35,11 +35,14 @@ REQUEST_TIMEOUT = 30
 RETRY_BASE_DELAY = 1.0
 RETRY_MAX_DELAY = 8.0
 
-# 1ジャンルの X 収集は最大3クエリ(日本語・英語・公式)。twitterapi.io は1ページ約20件なので
-# 日本語3+英語2+公式1=約6ページ/ジャンル。旧方式(1クエリ100件=5ページ+空ページ再試行)と同程度に抑える。
+# 1ジャンルの X 収集は日本語・英語・公式(アカウント数が多いジャンルは分割)。twitterapi.io は1ページ約20件。
+# 公式は1クエリ最大 OFFICIAL_GROUP_SIZE アカウントに均等分割し、1アカウント上限で多投稿メディアの独占を防ぐ。
 JA_MAX_TWEETS = 60
 EN_MAX_TWEETS = 40
-OFFICIAL_MAX_TWEETS = 20
+OFFICIAL_MAX_TWEETS = 40
+OFFICIAL_LEGACY_MAX_TWEETS = 20  # 公開3本柱以外(private/watch 等)の旧上限(1クエリ・分割なし)
+OFFICIAL_GROUP_SIZE = 8
+OFFICIAL_MAX_PER_ACCOUNT = 3
 # 英語圏は桁が大きく、日本語と同じ下限だと使い回しの速報アカウントや雑談が溢れるため高くする
 # (いいね OR 表示回数。ジャンルで min_faves_en を書けばいいね下限はそちらが優先)。
 EN_MIN_FAVES = 500
@@ -303,6 +306,55 @@ def build_official_query(handles: list[str], hours: float | None) -> str:
     return "(" + " OR ".join(f"from:{h}" for h in handles) + ")" + _window_clause(hours)
 
 
+def split_official_accounts(handles: list[str],
+                            max_per_group: int = OFFICIAL_GROUP_SIZE) -> list[list[str]]:
+    """公式アカウントを max_per_group 以下になるよう順序を保って均等分割する。
+    例: 10アカウント・上限8 → 5 + 5(テック媒体5 + ロボ企業5を分離)、15 → 8 + 7。"""
+    if not handles:
+        return []
+    if len(handles) <= max_per_group:
+        return [list(handles)]
+    n_groups = (len(handles) + max_per_group - 1) // max_per_group
+    base, rem = divmod(len(handles), n_groups)
+    out: list[list[str]] = []
+    idx = 0
+    for i in range(n_groups):
+        size = base + (1 if i < rem else 0)
+        out.append(list(handles[idx : idx + size]))
+        idx += size
+    return out
+
+
+def cap_official_per_account(tweets: list[dict],
+                             max_per_account: int = OFFICIAL_MAX_PER_ACCOUNT) -> list[dict]:
+    """公式投稿を viewCount 降順で1アカウントあたり max_per_account 件までに絞る。
+    RT・重複を先に落としてから数えることで、RT で枠が消えるのを防ぐ。"""
+    if not max_per_account or max_per_account <= 0:
+        return tweets
+    seen_ids: set[str] = set()
+    seen_text: set[str] = set()
+    counts: dict[str, int] = {}
+    out: list[dict] = []
+    for t in sorted(tweets, key=views, reverse=True):
+        if _is_rt(t):
+            continue
+        tid = str(t.get("id") or "")
+        nt = _norm_text(t.get("text"))
+        if (tid and tid in seen_ids) or (nt and nt in seen_text):
+            continue
+        user = ((t.get("author") or {}).get("userName") or "").lower()
+        if user:
+            if counts.get(user, 0) >= max_per_account:
+                continue
+            counts[user] = counts.get(user, 0) + 1
+        if tid:
+            seen_ids.add(tid)
+        if nt:
+            seen_text.add(nt)
+        out.append(t)
+    return out
+
+
 _URL_RE = re.compile(r"https?://\S+")
 
 
@@ -376,26 +428,37 @@ def collect(genre: str, settings: Settings | None = None, keys: list[str] | None
     min_en = gmin_en if gmin_en is not None else max(min_ja or 0, EN_MIN_FAVES)
     min_v_en = max(min_v or 0, EN_MIN_VIEWS_FLOOR)
 
-    # (名前, クエリ, 取得上限, 公式か, いいね下限, 表示回数下限)
-    plans: list[tuple[str, str, int, bool, int | None, int | None]] = []
+    # (名前, 取得元タグ, クエリ, 取得上限, 公式か, いいね下限, 表示回数下限)
+    plans: list[tuple[str, str, str, int, bool, int | None, int | None]] = []
     if keywords(genre):
-        plans.append(("日本語", build_keyword_query(keywords(genre), "ja", hours, ex),
+        plans.append(("日本語", "ja", build_keyword_query(keywords(genre), "ja", hours, ex),
                       min(JA_MAX_TWEETS, cap), False, min_ja, min_v))
     if keywords_en(genre):
-        plans.append(("英語", build_keyword_query(keywords_en(genre), "en", hours, ex),
+        plans.append(("英語", "en", build_keyword_query(keywords_en(genre), "en", hours, ex),
                       min(EN_MAX_TWEETS, cap), False, min_en, min_v_en))
-    if accounts(genre):
-        plans.append(("公式", build_official_query(accounts(genre), hours),
-                      min(OFFICIAL_MAX_TWEETS, cap), True, None, None))
+    # 公開3本柱だけ公式クエリを均等分割＋1アカウント上限をかける。
+    # private(競合)や watch(監視アカウント)等は変更前の挙動(1クエリ・20件・上限なし)を維持する。
+    tune_official = is_public_pillar(genre) and not is_private(genre) and not is_watch(genre)
+    accs = accounts(genre)
+    if accs:
+        if tune_official:
+            acc_groups = split_official_accounts(accs)
+            for idx, grp in enumerate(acc_groups, 1):
+                label = "公式" if len(acc_groups) == 1 else f"公式{idx}"
+                plans.append((label, "official", build_official_query(grp, hours),
+                              min(OFFICIAL_MAX_TWEETS, cap), True, None, None))
+        else:
+            plans.append(("公式", "official", build_official_query(accs, hours),
+                          min(OFFICIAL_LEGACY_MAX_TWEETS, cap), True, None, None))
     for xq in x_queries(genre):
         # いいね下限はクエリ側(min_faves:)が揺らいでも min_faves で確定的に効かせる(表示回数の救済はしない)
-        plans.append(("生クエリ", xq["query"] + _window_clause(hours),
+        plans.append(("生クエリ", "raw", xq["query"] + _window_clause(hours),
                       min(xq["max"], cap), False, xq["min_faves"], None))
 
     official: list[dict] = []
     others: list[dict] = []
     errors: list[XClientError] = []
-    for name, query, mx, is_official, min_f, mv in plans:
+    for name, src_tag, query, mx, is_official, min_f, mv in plans:
         try:
             tweets = fetch_with_retry(query, "Top", mx, keys)
         except XClientError as e:
@@ -406,16 +469,26 @@ def collect(genre: str, settings: Settings | None = None, keys: list[str] | None
         if is_official:
             for t in tweets:
                 t["_official"] = True
+                t["_x_src"] = src_tag
             official += _filter_recent(tweets, hours)
             continue
         if ex:
             ex_low = [term.lower() for term in ex]
             tweets = [t for t in tweets if not any(term in (t.get("text") or "").lower() for term in ex_low)]
         tweets = _filter_engagement(tweets, min_f, mv)
+        for t in tweets:
+            t["_x_src"] = src_tag
         others += _filter_recent(tweets, hours)
     if plans and len(errors) == len(plans):
         raise errors[-1]
-    return merge_tweets(official, others, exclude_accounts(genre))
+    merged = merge_tweets(official, others, exclude_accounts(genre))
+    if tune_official:
+        # merge_tweets の後に公式だけアカウント上限をかけることで、上限で落とした公式ポストと
+        # 同じ ID(や同文)がキーワード検索側から一般投稿として復活するのを防ぐ。
+        off_kept = cap_official_per_account([t for t in merged if t.get("_official")])
+        rest_kept = [t for t in merged if not t.get("_official")]
+        return off_kept + rest_kept
+    return merged
 
 
 BALANCE_URL = "https://api.twitterapi.io/oapi/my/info"

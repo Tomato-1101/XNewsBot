@@ -89,3 +89,61 @@ def test_disabled_and_merged_genres_resolution():
     assert genres.merged_sources("株") == ["株", "暗号資産"]
     assert genres.merged_sources("テクノロジー") == ["テクノロジー", "ロボティクス"]
     assert genres.merged_sources("AI") == ["AI"]
+
+
+def test_curation_tuning_config_fields():
+    """案1・2・5 の genres.toml 設定(追加 GN クエリ・語漏れ・検索語順・ロボ RSS の 48h 窓)を検証する。"""
+    stock_kw = genres.keywords("株")
+    stock_en = genres.keywords_en("株")
+    for w in ("業績修正", "増配", "減配", "営業利益", "暗号資産", "イーサリアム", "ソラナ", "XRP"):
+        assert w in stock_kw
+    assert "ストップ高" not in stock_kw
+    assert "ETH" not in stock_kw  # whether/method 等の一般英単語に部分一致して filter=true を壊すため外す
+    for w in ("Ethereum", "Solana", "USDC"):
+        assert w in stock_en
+    assert "XRP" in stock_kw + stock_en  # filter=true 用には keywords 側の XRP が効く
+    assert genres.gn_queries_ja("株") and "上方修正" in genres.gn_queries_ja("株")[0]["terms"]
+
+    # 実用AI: Codex・GitHub Copilot が Google ニュースの先頭8語に日英とも入る
+    assert "Codex" in genres.keywords("AI")[:8] and "GitHub Copilot" in genres.keywords("AI")[:8]
+    assert "Codex" in genres.keywords_en("AI")[:8] and "GitHub Copilot" in genres.keywords_en("AI")[:8]
+
+    # テック・ロボ: 先頭8語はロボ・半導体優先、セキュリティは別枠、ロボ3英語 RSS は 48h、MONOist 絞り込み語あり
+    tech_ja_head = genres.keywords("テクノロジー")[:8]
+    tech_en_head = genres.keywords_en("テクノロジー")[:8]
+    assert "ロボット" in tech_ja_head and "半導体" in tech_ja_head
+    assert "サイバー攻撃" not in tech_ja_head and "情報漏えい" not in tech_ja_head
+    assert "robotics" in tech_en_head and "semiconductor" in tech_en_head
+    assert "cybersecurity" not in tech_en_head and "data breach" not in tech_en_head
+    assert genres.gn_queries_ja("テクノロジー") and genres.gn_queries_ja("テクノロジー")[0]["max"] <= 4
+    for w in ("協働ロボット", "自律走行", "ファナック", "安川電機", "ドローン配送"):
+        assert w in genres.keywords("テクノロジー")
+    by_name = {f["name"]: f for f in genres.feeds("テクノロジー")}
+    for name in ("The Robot Report", "IEEE Spectrum", "New Atlas"):
+        assert by_name[name]["hours"] == 48.0
+    assert by_name["Techmeme"]["hours"] is None
+
+    # 3本柱の X キーワード検索クエリが Twitter 検索の512字上限に対して20字以上の余裕を持つこと
+    from xnewsbot import xclient
+    for g in genres.PUBLIC_PILLAR_KEYS:
+        assert len(xclient.build_keyword_query(genres.keywords(g), "ja", 24, genres.excludes(g))) <= 512 - 20
+        assert len(xclient.build_keyword_query(genres.keywords_en(g), "en", 24, genres.excludes(g))) <= 512 - 20
+
+
+def test_gn_queries_and_feed_hours_validation():
+    assert genres._feed("T", {"url": "https://e.com/rss", "name": "E", "hours": 48})["hours"] == 48.0
+    with pytest.raises(ValueError, match="hours"):
+        genres._feed("T", {"url": "https://e.com/rss", "hours": 0})
+    assert genres._gn_extra("T", "gn_queries_ja", ["A", "B"]) == {"terms": ["A", "B"], "max": None}
+    assert genres._gn_extra("T", "gn_queries_ja", {"terms": ["A"], "max": 5}) == {"terms": ["A"], "max": 5}
+    eight = [f"w{i}" for i in range(genres.GN_QUERY_MAX_TERMS)]
+    assert genres._gn_extra("T", "gn_queries_ja", {"terms": eight, "max": 4}) == {"terms": eight, "max": 4}
+    nine = [f"w{i}" for i in range(genres.GN_QUERY_MAX_TERMS + 1)]
+    with pytest.raises(ValueError, match="語以下"):
+        genres._gn_extra("T", "gn_queries_ja", {"terms": nine, "max": 4})
+    with pytest.raises(ValueError, match="語以下"):
+        genres._gn_extra("T", "gn_queries_en", nine)
+    with pytest.raises(ValueError, match="max"):
+        genres._gn_extra("T", "gn_queries_ja", {"terms": ["A"], "max": 0})
+    with pytest.raises(ValueError, match="語が1つもありません"):
+        genres._gn_extra("T", "gn_queries_ja", {"terms": []})

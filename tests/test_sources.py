@@ -916,3 +916,108 @@ def test_drop_delivered_keeps_meme_search_on_recap_day(monkeypatch, session):
         cands = {"ミーム": [{"url": "https://x/m", "trend": {"source": "meme_search"}}, {"url": "https://x/m"}]}
         pl._drop_delivered(cands, day)
         assert [c["url"] for c in cands["ミーム"]] == kept       # 月曜は調査の候補だけ残す
+
+
+def test_newsfeed_candidates_runs_extra_gn_queries_and_feed_hours(monkeypatch):
+    """追加 GN クエリ(gn_queries_ja)が別枠で max 件まで取得され、フィード個別の hours が fetch_feed に渡る。"""
+    gn_calls = []
+    feed_calls = []
+
+    def fake_gn(query, lang="ja", region="JP", within_hours=24, hl=None):
+        gn_calls.append((query, lang))
+        if "上方修正" in query:
+            return [_fi(f"個別材料{i}", f"https://extra/{i}") for i in range(10)]
+        return [_fi(f"市況{i}", f"https://main/{i}") for i in range(10)]
+
+    def fake_feed(url, name, within_hours=24):
+        feed_calls.append((name, within_hours))
+        return [_fi(f"{name}記事", f"https://feed/{name}")]
+
+    monkeypatch.setattr(pl, "keywords", lambda g: ["日経平均", "日銀"])
+    monkeypatch.setattr(pl, "keywords_en", lambda g: [])
+    monkeypatch.setattr(pl, "gn_queries_ja", lambda g: [{"terms": ["上方修正", "自社株買い"], "max": 3}])
+    monkeypatch.setattr(pl, "gn_queries_en", lambda g: [])
+    monkeypatch.setattr(pl, "trend_sources", lambda g: [])
+    monkeypatch.setattr(pl, "feeds", lambda g: [
+        {"url": "https://f/fast", "name": "Fast", "filter": False, "hours": None},
+        {"url": "https://f/slow", "name": "Slow", "filter": False, "hours": 48.0},
+    ])
+    monkeypatch.setattr(pl.newsfeeds, "google_news", fake_gn)
+    monkeypatch.setattr(pl.newsfeeds, "fetch_feed", fake_feed)
+    settings = SimpleNamespace(collect_use_newsfeeds=True, collect_hours=24)
+
+    out = pl._newsfeed_candidates("株", settings)
+    assert sum(c["text"].startswith("個別材料") for c in out) == 3
+    assert dict(feed_calls) == {"Fast": 24, "Slow": 48.0}
+    assert sorted(gn_calls) == [("(上方修正 OR 自社株買い)", "ja"), ("(日経平均 OR 日銀)", "ja")]
+    assert {c["_src"] for c in out} == {"gn:ja", "gn:ja_extra", "rss:Fast", "rss:Slow"}
+
+
+def test_drop_delivered_long_window_rss_only_without_shrinking_recent_titles(monkeypatch, session, capsys):
+    """48時間窓のロボ系 RSS だけ直近2日の配信済み URL で除外し、通常24hソースや recent_titles(3日)には影響しない。"""
+    day = date(2026, 12, 8)
+    _add_digest(session, day - timedelta(days=1), "テクノロジー", [("昨日ロボ", "https://robot/1")])
+    _add_digest(session, day - timedelta(days=2), "ロボティクス", [("一昨日旧ロボ", "https://robot/2")])  # 統合元も対象
+    _add_digest(session, day - timedelta(days=3), "テクノロジー", [("3日前ロボ", "https://robot/3")])      # 2日超は範囲外
+    _add_digest(session, day, "テクノロジー", [("当日ロボ", "https://robot/0")])                           # 当日は含めない
+    _add_digest(session, day - timedelta(days=1), "テクノロジー", [("昨日テック", "https://tech/1")])
+    _use_session(monkeypatch, session)
+
+    cands = {
+        "テクノロジー": [
+            {"source": "news", "media": "The Robot Report", "url": "https://robot/1"},  # 昨日配信 → 除外
+            {"source": "news", "media": "IEEE Spectrum", "url": "https://robot/2"},     # 一昨日(統合元)配信 → 除外
+            {"source": "news", "media": "New Atlas", "url": "https://robot/3"},         # 3日前 → 残る
+            {"source": "news", "media": "The Robot Report", "url": "https://robot/0"},  # 当日 → 残る
+            {"source": "news", "media": "The Robot Report", "url": "https://robot/new"},  # 未配信 → 残る
+            {"source": "news", "media": "Techmeme", "url": "https://tech/1"},           # 24hフィード → 触らない
+            {"kind": "x", "media": "@BostonDynamics", "url": "https://robot/1"},        # X 投稿 → 触らない
+        ],
+    }
+    pl._drop_delivered(cands, day)
+    assert [(c["media"], c["url"]) for c in cands["テクノロジー"]] == [
+        ("New Atlas", "https://robot/3"),
+        ("The Robot Report", "https://robot/0"),
+        ("The Robot Report", "https://robot/new"),
+        ("Techmeme", "https://tech/1"),
+        ("@BostonDynamics", "https://robot/1"),
+    ]
+    assert "長期窓RSSの配信済み候補を 2 件除外" in capsys.readouterr().err
+    # dedupe_days を付けていないため recent_titles は3日分のまま縮まない
+    recent = pl._recent_titles(["テクノロジー"], day)["テクノロジー"]
+    assert "3日前ロボ" in recent and "昨日ロボ" in recent and "一昨日旧ロボ" in recent
+
+
+def test_collect_logs_source_breakdown_and_strips_internal_src(monkeypatch, tmp_path, capsys):
+    """収集後にジャンルごとの取得元別件数を1行で出力し、raw JSON には内部キー _src を残さない。"""
+    monkeypatch.setattr(pl, "get_settings", lambda: SimpleNamespace(default_tz="Asia/Tokyo",
+                                                                     collect_use_newsfeeds=True, collect_hours=24))
+    monkeypatch.setattr(pl.xclient, "load_keys", lambda settings: ["k"])
+    monkeypatch.setattr(pl.xclient, "fetch_balance", lambda k: None)
+    monkeypatch.setattr(pl.xclient, "collect", lambda g, settings=None, keys=None: [
+        {"id": "1", "text": "日本語", "viewCount": 100, "author": {"userName": "u1"}, "_x_src": "ja"},
+        {"id": "2", "text": "english", "viewCount": 200, "author": {"userName": "u2"}, "_x_src": "en"},
+        {"id": "3", "text": "公式", "viewCount": 50, "author": {"userName": "nikkei"},
+         "_official": True, "_x_src": "official"},
+    ])
+    monkeypatch.setattr(pl, "_newsfeed_candidates", lambda g, settings: [
+        {"source": "news", "text": "GN日記事", "url": "https://n/1", "body": "", "_src": "gn:ja"},
+        {"source": "news", "text": "個別記事", "url": "https://n/2", "body": "", "_src": "gn:ja_extra"},
+        {"source": "news", "text": "GN英記事", "url": "https://n/3", "body": "", "_src": "gn:en"},
+        {"source": "news", "text": "BB記事", "url": "https://n/4", "body": "", "_src": "rss:Bloomberg"},
+    ])
+    monkeypatch.setattr(pl.articles, "enrich_bodies", lambda cands: None)
+    monkeypatch.setattr(pl.market, "fetch_market", lambda: [])
+    monkeypatch.setattr(pl.schedule, "fetch", lambda: {"schedule": [], "results": [], "surprises": []})
+    monkeypatch.setattr(pl, "_recent_titles", lambda genres, day: {g: [] for g in genres})
+    out = tmp_path / "raw.json"
+    pl.cmd_collect(SimpleNamespace(user=None, due=False, genres="株", slot="morning", out=str(out)))
+    err = capsys.readouterr().err
+    breakdown_lines = [ln for ln in err.splitlines() if "株 取得元:" in ln]
+    assert len(breakdown_lines) == 1
+    line = breakdown_lines[0]
+    assert "X(日=1 英=1 公式=1)" in line
+    assert "GN(日=1 日追加=1 英=1)" in line
+    assert "Bloomberg=1" in line and "CNBC=0" in line
+    raw = json.loads(out.read_text(encoding="utf-8"))
+    assert all("_src" not in c for c in raw["genres"]["株"])

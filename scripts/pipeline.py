@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 import time
@@ -41,7 +42,8 @@ from xnewsbot.curator import parse_curated  # noqa: E402
 from xnewsbot.db import get_session, init_db  # noqa: E402
 from xnewsbot.genres import (ALWAYS_KEYS, ENABLED_KEYS, GENRE_KEYS, is_valid_genre, is_watch,  # noqa: E402
                              keywords, merged_sources, resolve_enabled_genres)
-from xnewsbot.genres import feeds, keywords_en, news_max, trend_sources, x_queries  # noqa: E402
+from xnewsbot.genres import (feeds, gn_queries_en, gn_queries_ja, keywords_en, news_max,  # noqa: E402
+                             trend_sources, x_queries)
 from xnewsbot.genres import context_text, dedupe_days, is_recap_day  # noqa: E402
 from xnewsbot.models import SLOTS, Subscriber  # noqa: E402
 from xnewsbot.models import DeliveryAlert, GenreDigest, NewsItem  # noqa: E402
@@ -94,6 +96,7 @@ X_MIN_GENERAL = 30
 NEWS_PER_GENRE = 40
 GN_JA_MAX = 12      # Google ニュース日本語の上限(日本株・国内ニュース枠を厚めに確保)
 GN_EN_MAX = 8       # Google ニュース英語の上限(日本語とは別枠)
+GN_EXTRA_MAX = 8    # genres.toml の gn_queries_ja / gn_queries_en で max 省略時の上限
 FEED_MAX = 8        # 直取り RSS 1本あたりの上限(1媒体で枠を埋めない)
 GN_QUERY_TERMS = 8  # Google ニュース検索に使う先頭キーワード数(3本柱のサブ領域を網羅)
 # Yahoo!ファイナンスの銘柄ページ(「トヨタ(株)【7203】：株価・株式情報」)はニュースではない。
@@ -152,7 +155,8 @@ def _mentions(item, terms: list[str]) -> bool:
 
 
 def _feed_items(feed: dict, terms: list[str], hours) -> list:
-    items = newsfeeds.fetch_feed(feed["url"], feed["name"], within_hours=hours)
+    within = feed.get("hours") or hours
+    items = newsfeeds.fetch_feed(feed["url"], feed["name"], within_hours=within)
     if feed.get("filter"):
         items = [it for it in items if _mentions(it, terms)]
     items = _not_quote_page(items)
@@ -160,37 +164,43 @@ def _feed_items(feed: dict, terms: list[str], hours) -> list:
     return items[:FEED_MAX]
 
 
-def merge_news(sources: list[list], limit: int = NEWS_PER_GENRE, pinned: int = 0) -> list[dict]:
+def merge_news(sources: list[list], limit: int = NEWS_PER_GENRE, pinned: int = 0,
+               labels: list[str] | None = None) -> list[dict]:
     """ソースごとの記事列を1件ずつ順番に取り出し(ラウンドロビン)、URL と正規化見出しで重複を除いて
     limit 件までの候補にする。1つのソースが枠を埋めて他の媒体・英語が押し出されないように。
     先頭 pinned 本のソースは先に入れる(新モデルの登録一覧など、深い順位も落としたくないもの)。
     pinned 全体で PINNED_MAX 件まで(1つの一覧が枠を使い切らないよう、pinned 同士もラウンドロビン)。
-    要素は FeedItem か、候補の形の dict(trends の候補。trend キー付き)のどちらでもよい。"""
+    要素は FeedItem か、候補の形の dict(trends の候補。trend キー付き)のどちらでもよい。
+    labels を渡したときは、採用された候補に取得元ラベル `_src` を付与する(集計後に取り除く)。"""
     seen_url: set[str] = set()
     seen_title: set[str] = set()
     out: list[dict] = []
 
-    def add(it) -> None:
-        c = it if isinstance(it, dict) else newsfeeds.as_candidate(it)
+    def add(it, label: str | None) -> None:
+        c = dict(it) if isinstance(it, dict) else newsfeeds.as_candidate(it)
         nt = _norm_title(c["text"])
         if c["url"] in seen_url or (nt and nt in seen_title):
             return
         seen_url.add(c["url"])
         if nt:
             seen_title.add(nt)
+        if label is not None:
+            c["_src"] = label
         out.append(c)
 
     pin_srcs = sources[:pinned]
+    pin_lbls = labels[:pinned] if labels is not None else [None] * len(pin_srcs)
     for i in range(max((len(s) for s in pin_srcs), default=0)):
-        for src in pin_srcs:
+        for src, lbl in zip(pin_srcs, pin_lbls):
             if i < len(src) and len(out) < min(limit, PINNED_MAX):
-                add(src[i])
+                add(src[i], lbl)
     rest = sources[pinned:]
+    rest_lbls = labels[pinned:] if labels is not None else [None] * len(rest)
     depth = max((len(s) for s in rest), default=0)
     for i in range(depth):
-        for src in rest:
+        for src, lbl in zip(rest, rest_lbls):
             if i < len(src) and len(out) < limit:
-                add(src[i])
+                add(src[i], lbl)
     return out
 
 
@@ -204,8 +214,8 @@ def _safe_source(fn) -> list:
 
 
 def _newsfeed_candidates(genre: str, settings) -> list[dict]:
-    """無料ニュースをジャンルの候補に足す: Google ニュース 日本語(keywords)・英語(keywords_en)
-    ＋ 直取り RSS(genres.toml の feeds) ＋ 話題の取得元(trend_sources。xnewsbot/trends.py)。
+    """無料ニュースをジャンルの候補に足す: Google ニュース 日本語(keywords / gn_queries_ja)・
+    英語(keywords_en / gn_queries_en) ＋ 直取り RSS(genres.toml の feeds) ＋ 話題の取得元(trend_sources)。
     失敗したソースは空(=残りで続ける・無害)。
     本文(body)はここでは取らず、cmd_collect が全ジャンル分まとめて articles.enrich_bodies で埋める。
     """
@@ -213,7 +223,7 @@ def _newsfeed_candidates(genre: str, settings) -> list[dict]:
         return []
     hours = settings.collect_hours
     kws, kws_en = keywords(genre), keywords_en(genre)
-    jobs = []
+    jobs: list[tuple[str, object]] = []
     # 話題の候補を先に並べる(同じ記事が RSS にもあれば、話題の大きさ(trend)付きの方を残す)
     names = []
     for name in trend_sources(genre):
@@ -225,21 +235,78 @@ def _newsfeed_candidates(genre: str, settings) -> list[dict]:
     names.sort(key=lambda n: n not in trends.PINNED)
     pinned = sum(1 for n in names if n in trends.PINNED)
     for name in names:
-        jobs.append(lambda fn=trends.SOURCES[name]: fn(hours))
+        jobs.append((f"trend:{name}", lambda fn=trends.SOURCES[name]: fn(hours)))
     if kws:
-        jobs.append(lambda: _not_quote_page(
-            newsfeeds.google_news(_gn_query(kws), within_hours=hours))[:GN_JA_MAX])
+        jobs.append(("gn:ja", lambda: _not_quote_page(
+            newsfeeds.google_news(_gn_query(kws), within_hours=hours))[:GN_JA_MAX]))
+    extra_ja = gn_queries_ja(genre)
+    for idx, q in enumerate(extra_ja, 1):
+        lbl = "gn:ja_extra" if len(extra_ja) == 1 else f"gn:ja_extra{idx}"
+        mx = q.get("max") or GN_EXTRA_MAX
+        jobs.append((lbl, lambda terms=q["terms"], mx=mx: _not_quote_page(
+            newsfeeds.google_news(_gn_query(terms), within_hours=hours))[:mx]))
     if kws_en:
-        jobs.append(lambda: _not_quote_page(
+        jobs.append(("gn:en", lambda: _not_quote_page(
             newsfeeds.google_news(_gn_query(kws_en), lang="en", region="US", hl="en-US",
-                                  within_hours=hours))[:GN_EN_MAX])
+                                  within_hours=hours))[:GN_EN_MAX]))
+    extra_en = gn_queries_en(genre)
+    for idx, q in enumerate(extra_en, 1):
+        lbl = "gn:en_extra" if len(extra_en) == 1 else f"gn:en_extra{idx}"
+        mx = q.get("max") or GN_EXTRA_MAX
+        jobs.append((lbl, lambda terms=q["terms"], mx=mx: _not_quote_page(
+            newsfeeds.google_news(_gn_query(terms), lang="en", region="US", hl="en-US",
+                                  within_hours=hours))[:mx]))
     for f in feeds(genre):
-        jobs.append(lambda f=f: _feed_items(f, kws + kws_en, hours))
+        jobs.append((f"rss:{f['name']}", lambda f=f: _feed_items(f, kws + kws_en, hours)))
     if not jobs:
         return []
-    with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as pool:
-        sources = list(pool.map(_safe_source, jobs))
-    return merge_news(sources, limit=news_max(genre) or NEWS_PER_GENRE, pinned=pinned)
+    labels = [lbl for lbl, _ in jobs]
+    fns = [fn for _, fn in jobs]
+    with ThreadPoolExecutor(max_workers=min(6, len(fns))) as pool:
+        sources = list(pool.map(_safe_source, fns))
+    return merge_news(sources, limit=news_max(genre) or NEWS_PER_GENRE, pinned=pinned, labels=labels)
+
+
+def _format_source_breakdown(genre: str, x_counts: dict[str, int], news_counts: dict[str, int]) -> str:
+    """ジャンルごとの取得元別(X 日/英/公式・GN 日/英・RSS 媒体別)の件数を1行にまとめる。"""
+    parts: list[str] = []
+    x_items = [f"日={x_counts.get('ja', 0)}", f"英={x_counts.get('en', 0)}", f"公式={x_counts.get('official', 0)}"]
+    if x_counts.get("raw", 0):
+        x_items.append(f"生={x_counts['raw']}")
+    if x_counts.get("other", 0):
+        x_items.append(f"他={x_counts['other']}")
+    parts.append("X(" + " ".join(x_items) + ")")
+
+    gn_items = [f"日={news_counts.get('gn:ja', 0)}"]
+    extra_ja = gn_queries_ja(genre)
+    if len(extra_ja) == 1:
+        gn_items.append(f"日追加={news_counts.get('gn:ja_extra', 0)}")
+    else:
+        for idx in range(1, len(extra_ja) + 1):
+            gn_items.append(f"日追加{idx}={news_counts.get(f'gn:ja_extra{idx}', 0)}")
+    gn_items.append(f"英={news_counts.get('gn:en', 0)}")
+    extra_en = gn_queries_en(genre)
+    if len(extra_en) == 1:
+        gn_items.append(f"英追加={news_counts.get('gn:en_extra', 0)}")
+    else:
+        for idx in range(1, len(extra_en) + 1):
+            gn_items.append(f"英追加{idx}={news_counts.get(f'gn:en_extra{idx}', 0)}")
+    parts.append("GN(" + " ".join(gn_items) + ")")
+
+    rss_names = list(dict.fromkeys(f["name"] for f in feeds(genre)))
+    rss_items = [f"{name}={news_counts.get(f'rss:{name}', 0)}" for name in rss_names]
+    for k, v in news_counts.items():
+        if k.startswith("rss:") and k[4:] not in rss_names:
+            rss_items.append(f"{k[4:]}={v}")
+    if rss_items:
+        parts.append("RSS(" + " ".join(rss_items) + ")")
+
+    trend_items = [f"{k[6:]}={v}" for k, v in news_counts.items() if k.startswith("trend:")]
+    if trend_items:
+        parts.append("Trend(" + " ".join(trend_items) + ")")
+    if news_counts.get("other", 0):
+        parts.append(f"他={news_counts['other']}")
+    return f"  {genre} 取得元: " + " ".join(parts)
 
 
 def _recent_titles(genres: list[str], day: date) -> dict[str, list[str]]:
@@ -280,36 +347,72 @@ def _recent_titles(genres: list[str], day: date) -> dict[str, list[str]]:
 
 
 def _delivered_urls(session, genre: str, day: date, days: int) -> set[str]:
-    """genre が day の前日〜days 日前に配信した記事の出典 URL(当日は含めない。trends.delivered_paper_ids と同じ範囲)。"""
+    """genre(統合元を含む)が day の前日〜days 日前に配信した記事の出典 URL(当日は含めない。trends.delivered_paper_ids と同じ範囲)。"""
     rows = session.exec(
         select(NewsItem.source_urls)
         .join(GenreDigest, NewsItem.genre_digest_id == GenreDigest.id)
-        .where(GenreDigest.genre == genre)
+        .where(GenreDigest.genre.in_(merged_sources(genre)))
         .where(GenreDigest.digest_date >= day - timedelta(days=days))
         .where(GenreDigest.digest_date <= day - timedelta(days=1))
     ).all()
     return {u for urls in rows for u in urls or [] if isinstance(u, str) and u}
 
 
+def _long_feed_dedupe_days(genre: str) -> dict[str, int]:
+    """既定(24h)より長い hours を持つ直取り RSS の {媒体名: 既出除外する日数}。
+    例: hours=48 のロボ系 RSS は2日続けて候補に入るため、直近2日の配信済み URL で落とす。"""
+    if not is_valid_genre(genre):
+        return {}
+    out: dict[str, int] = {}
+    for f in feeds(genre):
+        h = f.get("hours")
+        if h and h > 24:
+            days = math.ceil(h / 24)
+            out[f["name"]] = max(out.get(f["name"], 0), days)
+    return out
+
+
 def _drop_delivered(cands_by_genre: dict[str, list[dict]], day: date) -> None:
-    """dedupe_days のあるジャンルの候補から、配信済みの URL のものを除く(その場で書き換え。DB は読むだけ)。
+    """配信済みの出典 URL の候補を除く(その場で書き換え。DB は読むだけ)。
+    - dedupe_days のあるジャンル: 全候補を対象に直近 dedupe_days 日の配信済み URL を除く。
+    - dedupe_days が無くても hours > 24 の直取り RSS を持つジャンル: その長期窓 RSS の候補だけ
+      直近 ceil(hours/24) 日の配信済み URL を除く(recent_titles の3日範囲や通常ソースへ影響させない)。
     DB を読めなければ除外なしで続ける(収集は止めない。再掲は recent_titles でキュレーションが抑える)。"""
     for g, cands in cands_by_genre.items():
         days = dedupe_days(g)
-        if not days:
+        long_feeds = {} if days else _long_feed_dedupe_days(g)
+        if not days and not long_feeds:
+            continue
+        if not days and not any(c.get("source") == "news" and c.get("media") in long_feeds for c in cands):
             continue
         try:
             init_db()
             with get_session() as session:
-                seen = _delivered_urls(session, g, day, days)
+                if days:
+                    seen = _delivered_urls(session, g, day, days)
+                else:
+                    seen_by_days = {d: _delivered_urls(session, g, day, d) for d in set(long_feeds.values())}
         except Exception as e:
             print(f"  {g}: 配信済みの記事を読めず除外なしで続行 ({type(e).__name__}: {e})", file=sys.stderr)
             continue
-        # ミームの調査は月曜(週のまとめの日)に流行っているもの全部を出すので、その日は配信済みでも残す
-        keep = is_recap_day(g, day)
-        fresh = [c for c in cands if c.get("url") not in seen
-                 or (keep and (c.get("trend") or {}).get("source") == "meme_search")]
-        print(f"  {g}: 配信済み(直近{days}日)の候補を {len(cands) - len(fresh)} 件除外", file=sys.stderr)
+        if days:
+            # ミームの調査は月曜(週のまとめの日)に流行っているもの全部を出すので、その日は配信済みでも残す
+            keep = is_recap_day(g, day)
+            fresh = [c for c in cands if c.get("url") not in seen
+                     or (keep and (c.get("trend") or {}).get("source") == "meme_search")]
+            print(f"  {g}: 配信済み(直近{days}日)の候補を {len(cands) - len(fresh)} 件除外", file=sys.stderr)
+        else:
+            fresh = [
+                c for c in cands
+                if not (
+                    c.get("source") == "news"
+                    and c.get("media") in long_feeds
+                    and c.get("url") in seen_by_days[long_feeds[c["media"]]]
+                )
+            ]
+            dropped = len(cands) - len(fresh)
+            if dropped:
+                print(f"  {g}: 長期窓RSSの配信済み候補を {dropped} 件除外", file=sys.stderr)
         cands_by_genre[g] = fresh
 
 
@@ -505,28 +608,36 @@ def cmd_collect(args) -> None:
 
     # ジャンル収集は I/O 待ち(twitterapi.io)。直列だと数分かかるので並列化するが、同一APIキーへ
     # 多並列(以前は6)だと混雑→同時多発タイムアウトを招くため 3 に抑える(xclient 側で再試行もする)。
-    def _one(g: str) -> tuple[str, list[dict], int, int, list[dict]]:
+    def _one(g: str) -> tuple[str, list[dict], int, int, list[dict], dict[str, int], dict[str, int]]:
         # 1ジャンルの失敗(再試行しても回復しないタイムアウト/恒久エラー)で収集全体を落とさない。
         # 取れたジャンルだけで配信を続ける(空になったジャンルはキュレーションで空配列扱い)。
         # X(有料)と 無料ニュース(RSS)の両方を集めて候補プールにする(質向上)。片方が空でも続ける。
         if is_watch(g):
             # 全投稿が要件なので _cap_x の件数制限はかけない。ニュース RSS も使わない。
             tweets, watch_ok[g] = watch.collect(watch_handles, watch_since, watch_until, keys)
-            return g, [_trim(t) for t in tweets], len(tweets), len(tweets), []
+            return g, [_trim(t) for t in tweets], len(tweets), len(tweets), [], {"official": len(tweets)}, {}
         try:
             tweets = _cap_x(_mark_watched(g, xclient.collect(g, settings=settings, keys=keys)))
         except Exception as e:
             print(f"  {g}: X収集失敗のためスキップ ({type(e).__name__}: {e})", file=sys.stderr)
             tweets = []
         news = _newsfeed_candidates(g, settings)
+        x_counts: dict[str, int] = {}
+        for t in tweets:
+            tag = t.get("_x_src") or ("official" if t.get("_official") else "other")
+            x_counts[tag] = x_counts.get(tag, 0) + 1
+        news_counts: dict[str, int] = {}
+        for c in news:
+            lbl = c.pop("_src", None) or "other"
+            news_counts[lbl] = news_counts.get(lbl, 0) + 1
         n_off = sum(1 for t in tweets if t.get("_official"))
-        return g, [_trim(t) for t in tweets] + news, len(tweets), n_off, news
+        return g, [_trim(t) for t in tweets] + news, len(tweets), n_off, news, x_counts, news_counts
 
-    stats: dict[str, tuple[int, int, list[dict]]] = {}
+    stats: dict[str, tuple[int, int, list[dict], dict[str, int], dict[str, int]]] = {}
     with ThreadPoolExecutor(max_workers=min(3, len(genres))) as pool:
-        for g, cands, n_x, n_off, news in pool.map(_one, genres):  # 入力順を保つ
+        for g, cands, n_x, n_off, news, x_counts, news_counts in pool.map(_one, genres):  # 入力順を保つ
             cands_by_genre[g] = cands
-            stats[g] = (n_x, n_off, news)
+            stats[g] = (n_x, n_off, news, x_counts, news_counts)
 
     # 本文取得の前に除く(配信済みの記事の本文を取りに行かない)
     _drop_delivered(cands_by_genre, day)
@@ -546,10 +657,12 @@ def cmd_collect(args) -> None:
     n_bodied = len({c["url"] for c in all_cands if c.get("body")})
     print(f"  本文取得: {n_bodied}/{n_target} 記事 ({time.monotonic() - t0:.1f} 秒)", file=sys.stderr)
     for g in genres:
-        n_x, n_off, news = stats[g]
+        n_x, n_off, news, x_counts, news_counts = stats[g]
         n_body = sum(1 for c in news if c.get("body"))
         print(f"  {g}: {len(cands_by_genre[g])} 件 収集 (X {n_x}[公式 {n_off}] + "
               f"ニュース {len(news)}[本文 {n_body}])", file=sys.stderr)
+        if not is_watch(g):
+            print(_format_source_breakdown(g, x_counts, news_counts), file=sys.stderr)
 
     mkt = market.fetch_market()
     print(f"  市況: {len(mkt)} 件", file=sys.stderr)

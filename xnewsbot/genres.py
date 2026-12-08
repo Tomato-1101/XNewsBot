@@ -23,8 +23,11 @@ GENRES_FILE = Path(__file__).resolve().parent.parent / "config" / "genres.toml"
 PRIVATE_DIR_ENV = "XNEWS_PRIVATE_DIR"
 # 上書き用 genres.toml で「後ろに足す」項目。これ以外(min_faves 等)は上書きする
 _LIST_FIELDS = ("keywords", "keywords_en", "accounts", "exclude", "exclude_accounts", "feeds",
-                "x_queries", "trend_sources")
+                "x_queries", "trend_sources", "gn_queries_ja", "gn_queries_en")
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+GN_QUERY_MAX_TERMS = 8  # Google ニュース検索(pipeline._gn_query)の1クエリ上限語数
+# 公開3本柱の代表キー(マーケット=株 / 実用AI=AI / テック・ロボ=テクノロジー)。
+PUBLIC_PILLAR_KEYS: tuple[str, ...] = ("株", "AI", "テクノロジー")
 
 
 def private_dir() -> Path | None:
@@ -55,11 +58,39 @@ def _overlay(public: list[dict]) -> None:
 
 
 def _feed(genre: str, f: dict) -> dict:
-    """feeds の1要素を {url, name, filter} に正規化する(url 必須。name 省略時は url)。"""
+    """feeds の1要素を {url, name, filter, hours} に正規化する(url 必須。name 省略時は url)。"""
     url = str(f.get("url") or "").strip() if isinstance(f, dict) else ""
     if not url:
         raise ValueError(f"genres.toml: {genre} の feeds に url の無い要素があります: {f}")
-    return {"url": url, "name": str(f.get("name") or url), "filter": bool(f.get("filter", False))}
+    raw_hours = f.get("hours")
+    hours = float(raw_hours) if raw_hours is not None else None
+    if hours is not None and hours <= 0:
+        raise ValueError(f"genres.toml: {genre} の feeds.hours は正の数にしてください: {f}")
+    return {"url": url, "name": str(f.get("name") or url), "filter": bool(f.get("filter", False)), "hours": hours}
+
+
+def _gn_extra(genre: str, field: str, q: dict | list) -> dict:
+    """gn_queries_ja / gn_queries_en の1要素を {terms, max} に正規化する。"""
+    if isinstance(q, list):
+        terms = [str(t).strip() for t in q if str(t).strip()]
+        mx = None
+    elif isinstance(q, dict):
+        raw_terms = q.get("terms")
+        if not isinstance(raw_terms, list):
+            raise ValueError(f"genres.toml: {genre} の {field} に terms 配列がありません: {q}")
+        terms = [str(t).strip() for t in raw_terms if str(t).strip()]
+        mx = int(q["max"]) if q.get("max") is not None else None
+        if mx is not None and mx <= 0:
+            raise ValueError(f"genres.toml: {genre} の {field}.max は正の整数にしてください: {q}")
+    else:
+        raise ValueError(f"genres.toml: {genre} の {field} の要素が不正です: {q}")
+    if not terms:
+        raise ValueError(f"genres.toml: {genre} の {field} に語が1つもありません: {q}")
+    if len(terms) > GN_QUERY_MAX_TERMS:
+        raise ValueError(
+            f"genres.toml: {genre} の {field} は {GN_QUERY_MAX_TERMS} 語以下にしてください({len(terms)} 語): {q}"
+        )
+    return {"terms": terms, "max": mx}
 
 
 def _xq(genre: str, q: dict) -> dict:
@@ -103,6 +134,8 @@ def _load() -> dict[str, dict]:
             "exclude_accounts": [str(a).lstrip("@") for a in g.get("exclude_accounts", [])],
             "feeds": [_feed(key, f) for f in g.get("feeds", [])],
             "x_queries": [_xq(key, q) for q in g.get("x_queries", [])],
+            "gn_queries_ja": [_gn_extra(key, "gn_queries_ja", q) for q in g.get("gn_queries_ja", [])],
+            "gn_queries_en": [_gn_extra(key, "gn_queries_en", q) for q in g.get("gn_queries_en", [])],
             "trend_sources": [str(t) for t in g.get("trend_sources", [])],
             "news_max": g.get("news_max"),  # None なら pipeline の既定(NEWS_PER_GENRE)
             "selectable": bool(g.get("selectable", True)),  # false=常時ジャンル(全員に常時配信)
@@ -175,6 +208,11 @@ def is_private(genre: str) -> bool:
     return genre in PRIVATE_KEYS
 
 
+def is_public_pillar(genre: str) -> bool:
+    """公開3本柱(株・AI・テクノロジー)かどうか。"""
+    return genre in PUBLIC_PILLAR_KEYS
+
+
 def resolve_enabled_genres(enabled: list[str]) -> list[str]:
     """購読者の enabled_genres を現在有効なキーへ解決して表示順(ENABLED_KEYS 順)で返す。
     統合済みキー(merged_into あり)は統合先へ引き継ぎ、停止中(enabled=false)は除く。"""
@@ -236,6 +274,16 @@ def min_faves_en(genre: str) -> int | None:
 def x_queries(genre: str) -> list[dict]:
     """キーワードを使わない X の生クエリ [{query, max, min_faves}](無ければ空)。"""
     return GENRES[genre].get("x_queries", [])
+
+
+def gn_queries_ja(genre: str) -> list[dict]:
+    """Google ニュース(日本語)の追加クエリ [{terms, max}](無ければ空)。"""
+    return GENRES.get(genre, {}).get("gn_queries_ja", [])
+
+
+def gn_queries_en(genre: str) -> list[dict]:
+    """Google ニュース(英語)の追加クエリ [{terms, max}](無ければ空)。"""
+    return GENRES.get(genre, {}).get("gn_queries_en", [])
 
 
 def trend_sources(genre: str) -> list[str]:

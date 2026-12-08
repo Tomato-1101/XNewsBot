@@ -43,7 +43,7 @@ def _route(ja=(), en=(), official=(), calls=None):
 
 
 def test_collect_builds_three_queries(monkeypatch):
-    """日本語(lang:ja)・英語(lang:en)・公式(from:)の3クエリを、上限 60/40/20 で投げる。"""
+    """日本語(lang:ja)・英語(lang:en)・公式(from:)の3クエリを、上限 60/40/40 で投げる。"""
     _fake_genre(monkeypatch)
     calls = []
     monkeypatch.setattr(xclient, "fetch_with_retry", _route(calls=calls))
@@ -53,7 +53,108 @@ def test_collect_builds_three_queries(monkeypatch):
     assert q_ja == '(生成AI OR "GitHub Copilot") lang:ja within_time:24h -銘柄'
     assert q_en == '(OpenAI OR "Claude Code") lang:en within_time:24h -銘柄'
     assert q_off == "(from:OpenAI OR from:AnthropicAI) within_time:24h"
-    assert (mx_ja, mx_en, mx_off) == (60, 40, 20)
+    assert (mx_ja, mx_en, mx_off) == (60, 40, 40)
+
+
+def test_split_official_accounts_balances_groups():
+    """OFFICIAL_GROUP_SIZE(8) を超えたら順序を保って均等分割する(10→5+5, 15→8+7)。"""
+    assert xclient.split_official_accounts([]) == []
+    assert xclient.split_official_accounts([f"a{i}" for i in range(8)]) == [[f"a{i}" for i in range(8)]]
+    g10 = xclient.split_official_accounts([f"a{i}" for i in range(10)])
+    assert [len(g) for g in g10] == [5, 5] and [x for g in g10 for x in g] == [f"a{i}" for i in range(10)]
+    g15 = xclient.split_official_accounts([f"a{i}" for i in range(15)])
+    assert [len(g) for g in g15] == [8, 7] and [x for g in g15 for x in g] == [f"a{i}" for i in range(15)]
+
+
+def test_collect_splits_official_and_caps_per_account(monkeypatch):
+    """公式アカウントが多いジャンルはクエリを分割し、1アカウントあたり最大 OFFICIAL_MAX_PER_ACCOUNT 件に絞る。
+    RT は上限カウント前に除外し、取得元タグ(_x_src)を付与する。"""
+    accs = [f"media{i}" for i in range(5)] + [f"robo{i}" for i in range(5)]
+    _fake_genre(monkeypatch, accounts=accs)
+    calls = []
+
+    def fake(q, qt, mx, keys):
+        calls.append((q, mx))
+        if "from:media0" in q:
+            return [
+                {"id": "rt", "viewCount": 99999, "text": "RT @x: 拡散", "author": {"userName": "media0"}, "createdAt": ""},
+                *[{"id": f"m{i}", "viewCount": 100 * (i + 1), "text": f"媒体投稿{i}",
+                   "author": {"userName": "media0"}, "createdAt": ""} for i in range(5)],
+            ]
+        if "from:robo0" in q:
+            return [{"id": "r0", "viewCount": 50, "text": "ロボ発表", "author": {"userName": "robo0"}, "createdAt": ""}]
+        if "lang:en" in q:
+            return [{"id": "e0", "viewCount": 200000, "likeCount": 800, "text": "english news", "createdAt": ""}]
+        return [{"id": "j0", "viewCount": 50000, "likeCount": 400, "text": "日本語ニュース", "createdAt": ""}]
+
+    monkeypatch.setattr(xclient, "fetch_with_retry", fake)
+    out = xclient.collect("テクノロジー", settings=_Settings(), keys=["k"])
+    off_calls = [(q, mx) for q, mx in calls if "from:" in q]
+    assert len(off_calls) == 2
+    assert all(mx == xclient.OFFICIAL_MAX_TWEETS for _, mx in off_calls)
+    assert "from:media4" in off_calls[0][0] and "from:robo0" not in off_calls[0][0]
+    assert "from:robo0" in off_calls[1][0] and "from:robo4" in off_calls[1][0]
+    # media0 は RT を除き viewCount 上位3件(m4,m3,m2)だけ残り、robo0 も確実に残る
+    media0_ids = [t["id"] for t in out if (t.get("author") or {}).get("userName") == "media0"]
+    assert media0_ids == ["m4", "m3", "m2"]
+    assert "r0" in [t["id"] for t in out]
+    by_id = {t["id"]: t for t in out}
+    assert by_id["m4"]["_x_src"] == "official" and by_id["r0"]["_x_src"] == "official"
+    assert by_id["j0"]["_x_src"] == "ja" and by_id["e0"]["_x_src"] == "en"
+
+
+def test_collect_capped_official_post_does_not_reappear_as_general(monkeypatch):
+    """1アカウント上限(3件)で落とした公式ポストと同じ ID がキーワード検索にもあっても一般投稿として戻らない。"""
+    _fake_genre(monkeypatch, accounts=["media0"])
+
+    def fake(q, qt, mx, keys):
+        if "from:" in q:
+            return [
+                {"id": f"m{i}", "viewCount": 100 * (i + 1), "text": f"公式投稿{i}",
+                 "author": {"userName": "media0"}, "createdAt": ""}
+                for i in range(5)  # m4, m3, m2 が残り、m1, m0 が上限で落ちる
+            ]
+        if "lang:ja" in q:
+            return [
+                {"id": "m1", "viewCount": 50000, "likeCount": 500, "text": "公式投稿1",
+                 "author": {"userName": "media0"}, "createdAt": ""},
+                {"id": "j1", "viewCount": 50000, "likeCount": 500, "text": "一般投稿",
+                 "author": {"userName": "other"}, "createdAt": ""},
+            ]
+        return []
+
+    monkeypatch.setattr(xclient, "fetch_with_retry", fake)
+    out = xclient.collect("AI", settings=_Settings(), keys=["k"])
+    ids = [t["id"] for t in out]
+    assert ids == ["m4", "m3", "m2", "j1"]
+    assert "m1" not in ids and "m0" not in ids
+
+
+@pytest.mark.parametrize("genre", ["競合", "監視アカウント"])
+def test_collect_private_and_watch_keep_legacy_official_behavior(monkeypatch, genre):
+    """private(競合)と watch(監視アカウント)は公式クエリを分割せず、旧上限20件・1アカウント上限なし。"""
+    accs = [f"rival{i}" for i in range(10)]
+    _fake_genre(monkeypatch, kws=("AI",), kws_en=(), accounts=accs)
+    calls = []
+
+    def fake(q, qt, mx, keys):
+        calls.append((q, mx))
+        if "from:" in q:
+            return [
+                {"id": f"r{i}", "viewCount": 100 * (i + 1), "text": f"動き{i}",
+                 "author": {"userName": "rival0"}, "createdAt": ""}
+                for i in range(5)
+            ]
+        return []
+
+    monkeypatch.setattr(xclient, "fetch_with_retry", fake)
+    out = xclient.collect(genre, settings=_Settings(), keys=["k"])
+    off_calls = [(q, mx) for q, mx in calls if "from:" in q]
+    assert len(off_calls) == 1
+    assert off_calls[0][1] == xclient.OFFICIAL_LEGACY_MAX_TWEETS == 20
+    assert all(f"from:rival{i}" in off_calls[0][0] for i in range(10))
+    # 1アカウント5件が上限なしで全件残る
+    assert [t["id"] for t in out] == ["r4", "r3", "r2", "r1", "r0"]
 
 
 def test_collect_skips_queries_without_terms(monkeypatch):
