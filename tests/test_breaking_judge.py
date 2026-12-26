@@ -153,7 +153,7 @@ def test_seen_keys_includes_rejected(tmp_path):
 
 
 def test_target_genres_and_collect_skip_disabled_and_merged(monkeypatch, session):
-    """統合済み(暗号資産→株)・停止中(ミーム)・キーワード空(監視アカウント)で IndexError にならずスキップする。"""
+    """統合済み(暗号資産→株)・停止中(ビジネス)・キーワード空(監視アカウント)で IndexError にならずスキップする。"""
     import contextlib
     from xnewsbot.models import Subscriber
 
@@ -165,13 +165,13 @@ def test_target_genres_and_collect_skip_disabled_and_merged(monkeypatch, session
     monkeypatch.setattr(mb, "get_session", fake_session)
     # 購読者なし: 有効ジャンルのみ(統合済み・停止中は含めない)
     fallback = mb.target_genres(None)
-    assert "暗号資産" not in fallback and "ミーム" not in fallback and "株" in fallback
+    assert "暗号資産" not in fallback and "ビジネス" not in fallback and "株" in fallback
 
-    session.add(Subscriber(line_user_id="U1", enabled_genres=["暗号資産", "ミーム"], is_onboarded=True))
+    session.add(Subscriber(line_user_id="U1", enabled_genres=["暗号資産", "ビジネス"], is_onboarded=True))
     session.commit()
     assert mb.target_genres(None) == ["株"]
 
     queries = []
     monkeypatch.setattr(mb.nf, "google_news", lambda q, within_hours=1: (queries.append(q), [])[1])
-    assert mb.collect_candidates(["暗号資産", "ロボティクス", "ミーム", "監視アカウント", "株"]) == []
+    assert mb.collect_candidates(["暗号資産", "ロボティクス", "ビジネス", "監視アカウント", "株"]) == []
     assert len(queries) == 1 and "日経平均" in queries[0]

@@ -908,14 +908,14 @@ def test_dump_raw_roundtrips_genre_context_and_recaps():
     assert max(len(line) for line in text.splitlines()) < 2000
 
 
-def test_drop_delivered_keeps_meme_search_on_recap_day(monkeypatch, session):
+def test_drop_delivered_keeps_all_memes_on_recap_day(monkeypatch, session):
     monday, friday = date(2026, 11, 23), date(2026, 11, 20)
     _add_digest(session, friday - timedelta(days=1), "ミーム", [("前", "https://x/m")])
     _use_session(monkeypatch, session)
-    for day, kept in ((monday, ["https://x/m"]), (friday, [])):
+    for day, kept in ((monday, ["https://x/m", "https://x/m"]), (friday, [])):
         cands = {"ミーム": [{"url": "https://x/m", "trend": {"source": "meme_search"}}, {"url": "https://x/m"}]}
         pl._drop_delivered(cands, day)
-        assert [c["url"] for c in cands["ミーム"]] == kept       # 月曜は調査の候補だけ残す
+        assert [c["url"] for c in cands["ミーム"]] == kept       # 月曜は取得元を問わず残す
 
 
 def test_newsfeed_candidates_runs_extra_gn_queries_and_feed_hours(monkeypatch):
@@ -1048,3 +1048,33 @@ def test_merge_news_prefers_direct_link_over_google_news_redirect():
     # 話題の大きさ(trend)付きの候補は、転送 URL でも残す
     trend = {**nf.as_candidate(gn), "trend": {"source": "yahoo_realtime"}}
     assert pl.merge_news([[trend], [rss]]) == [trend]
+
+
+def test_recaps_keep_meme_key_when_history_unreadable(monkeypatch):
+    """月曜に配信履歴を読めなくても「流行っているもの全部の日」だと伝わる(ミームのキーは残す)。"""
+    def boom():
+        raise RuntimeError("db")
+    monkeypatch.setattr(pl, "get_session", boom)
+    assert pl._recaps(["ミーム", "競合"], date(2026, 11, 23)) == {"ミーム": []}
+    assert pl._recaps(["ミーム"], date(2026, 11, 24)) == {}
+
+
+def test_security_search_mark_survives_dedupe_and_original_news_drops_it(monkeypatch):
+    """セキュリティ専用検索の記事は、重複除去で RSS の直リンクや通常の検索の側が残っても印が付き、原文配信に出ない。"""
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("cf", Path(__file__).parents[1] / "scripts/curate_fallback.py")
+    cf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cf)
+    gn = "https://news.google.com/rss/articles/"
+
+    def fake_gn(query, lang="ja", region="JP", within_hours=24, hl=None):
+        if "ランサムウェア" in query and "人型ロボット" not in query:   # 専用検索
+            return [_fi("市、USBメモリーを紛失", gn + "1"), _fi("学校が名簿を紛失", gn + "2"), _fi("専用だけの記事", gn + "3")]
+        return [_fi("学校が名簿を紛失", gn + "2"), _fi("人型ロボットを導入", gn + "4")] if lang == "ja" else []
+    monkeypatch.setattr(pl.newsfeeds, "google_news", fake_gn)
+    monkeypatch.setattr(pl, "_feed_items", lambda f, kws, hours: [_fi("市、USBメモリーを紛失", "https://rss.test/1")])
+    cands = pl._newsfeed_candidates("テクノロジー", SimpleNamespace(collect_use_newsfeeds=True, collect_hours=24))
+    assert {c["url"] for c in cands} == {"https://rss.test/1", gn + "2", gn + "3", gn + "4"}
+    got = cf.original_news({"genres": {"テクノロジー": cands}})["genres"]["テクノロジー"]
+    assert [i["title"] for i in got] == ["人型ロボットを導入"]

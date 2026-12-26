@@ -82,3 +82,10 @@ def _nasdaq_via_fake_get(monkeypatch):
     """Nasdaq は本番では curl で取る。テストでは各テストが差し替えた _get を通す(本物の curl を叩かない)。"""
     from xnewsbot import schedule
     monkeypatch.setattr(schedule, "_curl", lambda url: schedule._get(url))
+
+
+@pytest.fixture(autouse=True)
+def _x_enabled(monkeypatch):
+    """X の取得元は終了して既定で止めてある(xclient.ENABLED=False)。取得のコードは残してあるので、テストでは動かして確かめる。"""
+    from xnewsbot import xclient
+    monkeypatch.setattr(xclient, "ENABLED", True)

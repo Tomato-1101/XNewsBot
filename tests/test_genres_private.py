@@ -70,22 +70,22 @@ def test_overlay_unknown_key_is_error(monkeypatch, tmp_path):
 
 
 def test_disabled_and_merged_genres_resolution():
-    """ミームは enabled=false で停止、暗号資産→株・ロボティクス→テクノロジーへ自動解決され、
+    """ビジネスは enabled=false で停止、暗号資産→株・ロボティクス→テクノロジーへ自動解決され、
     既存購読者の enabled_genres を壊さず3本柱＋競合＋監視アカウントにまとまる。"""
-    assert not genres.is_enabled("ミーム")
+    assert not genres.is_enabled("ビジネス")
     assert not genres.is_enabled("暗号資産") and not genres.is_enabled("ロボティクス")
-    for disabled in ("ミーム", "暗号資産", "ロボティクス"):
+    for disabled in ("ビジネス", "暗号資産", "ロボティクス"):
         assert disabled not in genres.ENABLED_KEYS
         assert disabled not in genres.SELECTABLE_KEYS
     assert genres.GENRES["株"]["label"] == "マーケット"
     assert genres.GENRES["AI"]["label"] == "実用AI"
     assert genres.GENRES["テクノロジー"]["label"] == "テック・ロボ"
     # 既存 D1 の購読者設定をそのまま渡しても3本柱順＋競合＋監視に解決される
-    legacy = ["AI", "株", "暗号資産", "テクノロジー", "ロボティクス", "競合", "ミーム", "監視アカウント"]
+    legacy = ["AI", "株", "暗号資産", "テクノロジー", "ロボティクス", "競合", "ビジネス", "監視アカウント"]
     assert genres.display_genres(legacy) == ["株", "AI", "テクノロジー", "競合", "監視アカウント"]
     # 旧キーだけ購読していた人でも統合先を受け取れる
     assert genres.display_genres(["暗号資産", "ロボティクス"]) == ["株", "テクノロジー"]
-    assert genres.display_genres(["ミーム"]) == []
+    assert genres.display_genres(["ビジネス"]) == []
     assert genres.merged_sources("株") == ["株", "暗号資産"]
     assert genres.merged_sources("テクノロジー") == ["テクノロジー", "ロボティクス"]
     assert genres.merged_sources("AI") == ["AI"]
@@ -142,6 +142,21 @@ def test_startup_shipbuilding_genre():
     assert "造船" not in genres.keywords(g)[:8]  # 主クエリは資金調達、造船は別枠
     assert "造船" in genres.gn_queries_ja(g)[0]["terms"]
     assert "shipbuilding" in genres.gn_queries_en(g)[0]["terms"]
+
+
+def test_healthcare_and_meme_genres():
+    """ヘルスケア(key=健康)とミーム(2026-12-26 配信開始・再開): 選べて、3本柱の件数・非公開には入れない。"""
+    assert genres.GENRES["健康"]["label"] == "ヘルスケア"
+    for g in ("健康", "ミーム"):
+        assert g in genres.SELECTABLE_KEYS
+        assert not genres.is_public_pillar(g) and not genres.is_private(g)
+        assert genres.dedupe_days(g) == 14
+    assert genres.display_genres(["ミーム", "競合", "健康", "スタートアップ", "監視アカウント"]) == [
+        "スタートアップ", "健康", "競合", "監視アカウント", "ミーム"]
+    # 一般語は健康法・商品紹介ばかり拾うので入れない
+    assert not {"健康", "睡眠", "ダイエット", "栄養"} & set(genres.keywords("健康"))
+    assert genres.gn_queries_ja("健康") and genres.keywords_en("健康") and genres.feeds("健康")
+    assert "meme_search" in genres.trend_sources("ミーム")
 
 
 def test_gn_queries_and_feed_hours_validation():

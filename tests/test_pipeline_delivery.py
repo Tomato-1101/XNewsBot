@@ -100,12 +100,12 @@ def test_alert_recovers_interrupted_reservation(monkeypatch, session):
 
 
 def test_disabled_only_subscriber_is_skipped_in_push_pending_alert(monkeypatch, session):
-    """enabled_genres が停止済みジャンルだけ(["ミーム"])の購読者は解決後に空なので対象外。
+    """enabled_genres が停止済みジャンルだけ(["ビジネス"])の購読者は解決後に空なので対象外。
     統合済みジャンル(["暗号資産"])は株へ解決されるので対象になる。"""
     messenger = Alerts()
     setup_pipeline(monkeypatch, session, messenger)
     sub = session.get(Subscriber, 1)
-    sub.enabled_genres = ["ミーム"]
+    sub.enabled_genres = ["ビジネス"]
     session.add(sub)
     session.commit()
 
@@ -133,3 +133,28 @@ def test_disabled_only_subscriber_is_skipped_in_push_pending_alert(monkeypatch, 
     assert delivered == ["test-user"]
     pl.cmd_alert(SimpleNamespace(text="理由: 障害"))
     assert [c[0] for c in messenger.calls] == ["test-user"]
+
+
+def test_due_marks_quiet_genre_only_subscriber_as_done(monkeypatch, session):
+    """ミームだけの購読者に新着が無い日: 送らずに配信済みにする。未配信のまま残すと、復旧処理が全員のジャンルを集め直す。
+    どのジャンルにも記事が無い日は収集の失敗とみなし、未配信のまま次回に委ねる。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from tests.conftest import FakeMessenger, curated_items
+    messenger = FakeMessenger()
+    setup_pipeline(monkeypatch, session, messenger)
+    session.add(Subscriber(line_user_id="meme-user", enabled_genres=["ミーム"], is_onboarded=True))
+    session.commit()
+    day = datetime.now(ZoneInfo("Asia/Tokyo")).date()
+    args = SimpleNamespace(user=None, due=True, slot="morning", date=None)
+    for g in ("AI", "ミーム"):
+        pl.digest.ingest_curated(session, g, day, "morning", [], [])
+    pl.cmd_push(args)
+    assert not messenger.pushes and session.get(Subscriber, 2).last_morning_on is None
+    pl.digest.ingest_curated(session, "AI", day, "morning", pl.parse_curated(curated_items()), [])
+    pl.cmd_push(args)
+    assert [to for to, _ in messenger.pushes] == ["test-group"]
+    assert session.get(Subscriber, 2).last_morning_on == day
+    with pytest.raises(SystemExit) as exc:
+        pl.cmd_pending(SimpleNamespace(slot="morning"))
+    assert exc.value.code == pl.EXIT_NO_TARGET

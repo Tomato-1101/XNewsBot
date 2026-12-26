@@ -44,7 +44,7 @@ from xnewsbot.genres import (ALWAYS_KEYS, ENABLED_KEYS, GENRE_KEYS, is_valid_gen
                              keywords, merged_sources, resolve_enabled_genres)
 from xnewsbot.genres import (feeds, gn_queries_en, gn_queries_ja, keywords_en, news_max,  # noqa: E402
                              trend_sources, x_queries)
-from xnewsbot.genres import context_text, dedupe_days, is_recap_day  # noqa: E402
+from xnewsbot.genres import context_text, dedupe_days, display_genres, is_recap_day  # noqa: E402
 from xnewsbot.models import SLOTS, Subscriber  # noqa: E402
 from xnewsbot.models import DeliveryAlert, GenreDigest, NewsItem  # noqa: E402
 from xnewsbot.scheduler import deliver_to_subscriber, slot_for_now  # noqa: E402
@@ -257,7 +257,7 @@ def _newsfeed_candidates(genre: str, settings) -> list[dict]:
             newsfeeds.google_news(_gn_query(kws), within_hours=hours))[:GN_JA_MAX]))
     extra_ja = gn_queries_ja(genre)
     for idx, q in enumerate(extra_ja, 1):
-        lbl = "gn:ja_extra" if len(extra_ja) == 1 else f"gn:ja_extra{idx}"
+        lbl = _extra_ja_label(extra_ja, idx)
         mx = q.get("max") or GN_EXTRA_MAX
         jobs.append((lbl, lambda terms=q["terms"], mx=mx: _not_quote_page(
             newsfeeds.google_news(_gn_query(terms), within_hours=hours))[:mx]))
@@ -280,7 +280,26 @@ def _newsfeed_candidates(genre: str, settings) -> list[dict]:
     fns = [fn for _, fn in jobs]
     with ThreadPoolExecutor(max_workers=min(6, len(fns))) as pool:
         sources = list(pool.map(_safe_source, fns))
-    return merge_news(sources, limit=news_max(genre) or NEWS_PER_GENRE, pinned=pinned, labels=labels)
+    out = merge_news(sources, limit=news_max(genre) or NEWS_PER_GENRE, pinned=pinned, labels=labels)
+    # セキュリティ専用の検索に出た記事に印を付ける。重複除去で RSS や通常の検索の側が残っても分かるよう、
+    # 取得元のラベルではなく URL と見出しで突き合わせる
+    sec_labels = _security_labels(genre)
+    sec = [it for lbl, src in zip(labels, sources) if lbl in sec_labels for it in src]
+    urls, titles = {it.url for it in sec}, {_norm_title(it.title) for it in sec} - {""}
+    for c in out:
+        if c["url"] in urls or _norm_title(c["text"]) in titles:
+            c["security"] = True
+    return out
+
+
+def _extra_ja_label(queries: list[dict], idx: int) -> str:
+    return "gn:ja_extra" if len(queries) == 1 else f"gn:ja_extra{idx}"
+
+
+def _security_labels(genre: str) -> set[str]:
+    """セキュリティ専用の追加検索(genres.toml の security = true)の取得元ラベル。"""
+    qs = gn_queries_ja(genre)
+    return {_extra_ja_label(qs, i) for i, q in enumerate(qs, 1) if q.get("security")}
 
 
 def _format_source_breakdown(genre: str, x_counts: dict[str, int], news_counts: dict[str, int]) -> str:
@@ -388,6 +407,10 @@ def _long_feed_dedupe_days(genre: str) -> dict[str, int]:
     return out
 
 
+def _is_meme(genre: str) -> bool:
+    return "meme_search" in trend_sources(genre)
+
+
 def _drop_delivered(cands_by_genre: dict[str, list[dict]], day: date) -> None:
     """配信済みの出典 URL の候補を除く(その場で書き換え。DB は読むだけ)。
     - dedupe_days のあるジャンル: 全候補を対象に直近 dedupe_days 日の配信済み URL を除く。
@@ -412,10 +435,9 @@ def _drop_delivered(cands_by_genre: dict[str, list[dict]], day: date) -> None:
             print(f"  {g}: 配信済みの記事を読めず除外なしで続行 ({type(e).__name__}: {e})", file=sys.stderr)
             continue
         if days:
-            # ミームの調査は月曜(週のまとめの日)に流行っているもの全部を出すので、その日は配信済みでも残す
-            keep = is_recap_day(g, day)
-            fresh = [c for c in cands if c.get("url") not in seen
-                     or (keep and (c.get("trend") or {}).get("source") == "meme_search")]
+            # ミームは月曜(週のまとめの日)に流行っているもの全部を出すので、その日は配信済みでも残す
+            keep = _is_meme(g) and is_recap_day(g, day)
+            fresh = [c for c in cands if keep or c.get("url") not in seen]
             print(f"  {g}: 配信済み(直近{days}日)の候補を {len(cands) - len(fresh)} 件除外", file=sys.stderr)
         else:
             fresh = [
@@ -463,6 +485,8 @@ def _recaps(genres: list[str], day: date) -> dict[str, list[dict]]:
                 ).all()
         except Exception as e:
             print(f"  {g}: 配信履歴を読めず週のまとめなしで続行 ({type(e).__name__}: {e})", file=sys.stderr)
+            if _is_meme(g):  # キーの有無で「全部出す日」を伝えているので、履歴が無くてもキーは残す
+                out[g] = []
             continue
         out[g] = [{"date": d.isoformat(), "title": t, "summary": sm} for d, t, sm in rows]
     return out
@@ -480,6 +504,11 @@ def _jp_schedule() -> dict | None:
         print(f"  今日の予定: jp_schedule.json を読めず live で取得 ({type(e).__name__}: {e})", file=sys.stderr)
         return None
     return data if isinstance(data, dict) else None
+
+
+def _fetch_schedule() -> dict:
+    jp = _jp_schedule()
+    return schedule.fetch(jp=jp) if jp else schedule.fetch()
 
 
 def _preferences() -> dict[str, list[dict]]:
@@ -609,8 +638,8 @@ def cmd_collect(args) -> None:
 
     # 鍵は不変。ジャンルごとに load_keys()→Keychain サブプロセスを叩くのは無駄かつ並列で多重に
     # security を起動するので、ここで1度だけ取得して各収集に渡す(優先度順・フォールバック用)。
-    keys = xclient.load_keys(settings)
-    balance_before = _total_balance(keys)  # X クレジット消費の算出用(残高 API は課金されない)
+    keys = xclient.load_keys(settings) if xclient.ENABLED else []
+    balance_before = _total_balance(keys) if keys else None  # X クレジット消費の算出用(残高 API は課金されない)
 
     # 監視アカウントのジャンル(watch=true)は、前回の取り込みから今回までの全投稿を集める(xnewsbot/watch.py)
     watch_since = watch_until = None
@@ -628,12 +657,16 @@ def cmd_collect(args) -> None:
         # 1ジャンルの失敗(再試行しても回復しないタイムアウト/恒久エラー)で収集全体を落とさない。
         # 取れたジャンルだけで配信を続ける(空になったジャンルはキュレーションで空配列扱い)。
         # X(有料)と 無料ニュース(RSS)の両方を集めて候補プールにする(質向上)。片方が空でも続ける。
+        if is_watch(g) and not xclient.ENABLED:
+            watch_ok[g] = False  # 取得期間を進めない
+            return g, [], 0, 0, [], {}, {}
         if is_watch(g):
             # 全投稿が要件なので _cap_x の件数制限はかけない。ニュース RSS も使わない。
             tweets, watch_ok[g] = watch.collect(watch_handles, watch_since, watch_until, keys)
             return g, [_trim(t) for t in tweets], len(tweets), len(tweets), [], {"official": len(tweets)}, {}
         try:
-            tweets = _cap_x(_mark_watched(g, xclient.collect(g, settings=settings, keys=keys)))
+            tweets = (_cap_x(_mark_watched(g, xclient.collect(g, settings=settings, keys=keys)))
+                      if xclient.ENABLED else [])
         except Exception as e:
             print(f"  {g}: X収集失敗のためスキップ ({type(e).__name__}: {e})", file=sys.stderr)
             tweets = []
@@ -649,17 +682,28 @@ def cmd_collect(args) -> None:
         n_off = sum(1 for t in tweets if t.get("_official"))
         return g, [_trim(t) for t in tweets] + news, len(tweets), n_off, news, x_counts, news_counts
 
+    # 市況と予定はジャンルの収集と同時に進める。後から順に取ると、ミームの調査が時間切れになった日に
+    # 待ち時間が足し算になり、deliver.sh の上限(600秒)を超えて全ジャンルが落ちる。
+    side = ThreadPoolExecutor(max_workers=2)
+    mkt_job = side.submit(market.fetch_market)
+    sched_job = side.submit(_fetch_schedule)
+    side.shutdown(wait=False)
+
     stats: dict[str, tuple[int, int, list[dict], dict[str, int], dict[str, int]]] = {}
     with ThreadPoolExecutor(max_workers=min(3, len(genres))) as pool:
-        for g, cands, n_x, n_off, news, x_counts, news_counts in pool.map(_one, genres):  # 入力順を保つ
+        # 数分かかるミームの調査を最初に始める(後ろに並べると、時間切れの日に収集全体の上限を超えて全ジャンルが落ちる)
+        order = sorted(genres, key=lambda g: not _is_meme(g))
+        for g, cands, n_x, n_off, news, x_counts, news_counts in pool.map(_one, order):
             cands_by_genre[g] = cands
             stats[g] = (n_x, n_off, news, x_counts, news_counts)
 
     # 本文取得の前に除く(配信済みの記事の本文を取りに行かない)
     _drop_delivered(cands_by_genre, day)
 
-    x_usage = compute_x_usage(balance_before, _total_balance(keys))
-    if x_usage:
+    x_usage = compute_x_usage(balance_before, _total_balance(keys)) if keys else None
+    if not xclient.ENABLED:
+        print("  X: 取得元が終了しているため省略(xclient.ENABLED)", file=sys.stderr)
+    elif x_usage:
         print(f"  X クレジット: 今回 {x_usage['used']:,} 使用・残り {x_usage['remaining']:,}",
               file=sys.stderr)
     else:
@@ -680,12 +724,11 @@ def cmd_collect(args) -> None:
         if not is_watch(g):
             print(_format_source_breakdown(g, x_counts, news_counts), file=sys.stderr)
 
-    mkt = market.fetch_market()
+    mkt = mkt_job.result()
     print(f"  市況: {len(mkt)} 件", file=sys.stderr)
     # 今日の予定(次の配信まで)と直近24時間の指標の結果。取れなくても配信は続ける(空で渡す)。
     try:
-        jp = _jp_schedule()
-        sched = schedule.fetch(jp=jp) if jp else schedule.fetch()
+        sched = sched_job.result()
     except Exception as e:
         print(f"  今日の予定: 取得失敗のため省略 ({type(e).__name__}: {e})", file=sys.stderr)
         sched = {"schedule": [], "results": [], "surprises": []}
@@ -698,7 +741,7 @@ def cmd_collect(args) -> None:
     if watch_until is not None:
         if all(watch_ok.values()):
             watch_window = {"since": watch.fmt_utc(watch_since), "until": watch.fmt_utc(watch_until)}
-        else:
+        elif xclient.ENABLED:
             print("  監視アカウント: 取得に失敗したアカウントがあるため、次回も同じ範囲から取り直します",
                   file=sys.stderr)
     out = {"date": day.isoformat(), "tz": settings.default_tz, "slot": args.slot,
@@ -802,8 +845,9 @@ def _advance_watch_state(raw: dict, cur_genres: dict, local_date: date) -> None:
 # 2026-12-08 3本柱(マーケット=株 / 実用AI=AI / テック・ロボ=テクノロジー)＋競合。
 # 競合は AI と同じ組: AI 教育・AI コミュニティの話で、同じ出来事が AI の候補にも出やすい。
 # マーケット(株)とテック・ロボ(テクノロジー)をもう1組にする(raw が 300KB 未満なら1セッションで横断処理)。
-# スタートアップ(・造船)も AI と同じ組: 資金調達の記事は AI 企業が多く、AI の候補と重なりやすい。
-CURATE_GROUPS = [["AI", "スタートアップ", "競合"], ["株", "テクノロジー"]]
+# スタートアップ(・造船)とヘルスケア(健康)も AI と同じ組: 資金調達や医療 AI の記事は AI の候補と重なりやすい。
+# ミームは重なる相手が無いので、候補の少ない方の組に置く。
+CURATE_GROUPS = [["AI", "スタートアップ", "健康", "競合"], ["株", "テクノロジー", "ミーム"]]
 # raw がこれ未満なら分割しない。1セッションで読み切れる大きさなら、組をまたぐ重複を避けられる
 # 1セッションの方がよい(288KB では問題なく、489KB で文脈があふれ自動圧縮が走った。2026-10-02 実測)。
 SPLIT_MIN_BYTES = 300_000
@@ -879,6 +923,14 @@ def cmd_merge(args) -> None:
                               encoding="utf-8")
 
 
+def _nothing_new(session, sub: Subscriber, slot: str, day: date) -> bool:
+    """購読ジャンルが全部「取り込み済みで0件」か(平日のミームだけの購読など)。
+    その回のどのジャンルにも記事が無いときは収集の失敗とみなして False(次回に委ねる)。"""
+    genres = display_genres(sub.enabled_genres)
+    return (not digest.missing_genres(session, genres, day, slot)
+            and any(digest.assemble_for_genres(session, ENABLED_KEYS, day, slot).values()))
+
+
 def cmd_push(args) -> None:
     settings = get_settings()
     if not settings.line_channel_access_token:
@@ -922,6 +974,14 @@ def cmd_push(args) -> None:
                         skip_if_empty=True,  # 空(全ジャンル0件)は送らず配信済みにもしない=次回に委ねる
                     )
                     if not specs:
+                        if _nothing_new(session, sub, default_slot, digest_date or now_local.date()):
+                            # 未配信のまま残すと、復旧処理(--recover)が全員のジャンルを集め直して、
+                            # 配信済みの LINE の見出しから別の記事が開くようになる
+                            sub.set_last_on(default_slot, digest_date or now_local.date())
+                            session.add(sub)
+                            session.commit()
+                            print(f"  新着なし(配信済み扱い) {sub.line_user_id} slot={default_slot}", file=sys.stderr)
+                            continue
                         print(f"  skip(空) {sub.line_user_id} slot={default_slot}", file=sys.stderr)
                         continue
                     sent += 1

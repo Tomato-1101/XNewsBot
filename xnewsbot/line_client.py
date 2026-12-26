@@ -20,6 +20,7 @@ import urllib.parse
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from . import xclient
 from .feedback import title_hash
 from .genres import (ALWAYS_KEYS, GENRES, PRIVATE_KEYS, SELECTABLE_KEYS, canonical_genre,
                      empty_note, resolve_enabled_genres)
@@ -118,7 +119,7 @@ def settings_summary_text(sub: Subscriber) -> str:
 # 廃止したジャンル(特大など)の過去記事は OTHER_COLOR で出す。
 GENRE_COLORS = {"AI": "#4F46E5", "株": "#0F766E", "テクノロジー": "#0369A1",
                 "暗号資産": "#B45309", "ロボティクス": "#6D28D9", "競合": "#BE123C",
-                "ミーム": "#A21CAF", "スタートアップ": "#B45309"}
+                "ミーム": "#A21CAF", "スタートアップ": "#B45309", "健康": "#15803D"}
 OTHER_COLOR = "#475569"   # 上記以外のジャンル
 TITLE_COLOR = "#111111"
 TEXT_COLOR = "#222222"
@@ -451,6 +452,8 @@ def _x_usage_row(x_usage: dict | None) -> dict | None:
     """X の残りクレジットの行。通常時(十分残っている)は出さない(None)。
     取得失敗(None・形式不正)は「取得できませんでした」、残りが少ないときは赤系で「要チャージ」を返す。
     クレジットが尽きて used<=0 になった日も見逃さないよう、残高が X_USAGE_WARN_CREDITS 未満なら警告する。"""
+    if not xclient.ENABLED:  # 取得元が終了している間は、読者が対処できない警告を毎朝出さない
+        return None
     label = "X（ニュース取得）"
     try:
         used, remaining = int(x_usage["used"]), int(x_usage["remaining"])
@@ -906,6 +909,11 @@ def _omit_note(n: int) -> Entry:
     return (_note_bubble(f"ほか {n} 件は省略"), 0, "", "")
 
 
+def _note_fits(cars: list[list[Entry]], n: int) -> bool:
+    """省略の注記が最後のメッセージに入るか(全件削って cars が空なら注記だけの1通になるので入る)。"""
+    return n == 0 or _fits(cars[-1] if cars else [], [_omit_note(n)])
+
+
 def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, now: datetime,
                      slots: int) -> list[list[Entry]]:
     """ジャンルごとのカードを slots 通以内のメッセージに割り付ける。
@@ -937,7 +945,7 @@ def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, now:
         # 省略の注記まで入るときだけ1ジャンル1通を採る。注記が入らないのに採ると、二分探索が
         # 見出しをさらに削った側に進み、通数が余ったまま掲載が減る(件数が増えると載る件数が減る逆転)。
         k = sum(cut.values())
-        if len(cars) <= slots and (k == 0 or _fits(cars[-1], [_omit_note(k)])):
+        if len(cars) <= slots and _note_fits(cars, k):
             return cars
         return flow(cut)
 
@@ -963,7 +971,7 @@ def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, now:
 
     def ok(k: int) -> bool:
         cars = build(k)
-        return len(cars) <= slots and (k == 0 or _fits(cars[-1], [_omit_note(k)]))
+        return len(cars) <= slots and _note_fits(cars, k)
 
     if ok(0):
         return build(0)
@@ -975,7 +983,7 @@ def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, now:
                 hi = mid
             else:
                 lo = mid + 1
-        cars = build(hi)
+        cars = build(hi) or [[]]
         cars[-1].append(_omit_note(hi))
         return cars
     # 通常記事を全部削っても入らない: 後ろのカードごと落として、落とした件数も数える

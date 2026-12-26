@@ -1485,3 +1485,23 @@ def test_fetch_quota_passes_timeout_to_every_call(monkeypatch):
         _messenger_with(monkeypatch, api).fetch_quota(to)
         assert api.timeouts == [lc._QUOTA_TIMEOUT] * n
     assert lc._QUOTA_TIMEOUT == (5, 10)
+
+
+def test_overflow_with_only_small_items_does_not_crash():
+    """原文配信の日は全件 small になる。5通に入りきらなくても落ちず、省略件数まで合う。"""
+    genres = ["株", "AI", "テクノロジー", "スタートアップ", "健康", "競合", "ミーム"]
+    grouped = {g: [_small(r, g, score=30) for r in range(1, 61)] for g in genres}
+    for g, items in grouped.items():
+        for it in items:
+            it.summary, it.title = "要" * 100, f"{g}の話題{it.rank:02d}" + "あ" * 30
+    specs = lc.digest_specs(grouped, slot="morning", digest_date=D, now=NOW)
+    _check_limits_and_coverage(grouped, specs)
+    assert len(specs) == lc.MAX_MESSAGES
+    _check_accounting(grouped, specs)
+    assert _omitted(specs)
+
+
+def test_x_usage_line_hidden_while_x_is_stopped(monkeypatch):
+    monkeypatch.setattr(lc.xclient, "ENABLED", False)
+    specs, nodes = _usage_node(None)
+    assert nodes == [] and "残り使用量" not in _texts(specs[0]["contents"])

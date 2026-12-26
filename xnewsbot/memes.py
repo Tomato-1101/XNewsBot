@@ -5,6 +5,7 @@
    (ops/meme_search_prompt.md。流行語大賞・SHIBUYA109 lab.・Know Your Meme なども見る)。
 2. ミームごとに x_terms で twitterapi.io を検索し(直近72時間・人気順)、投稿数・いいねの最大・上位の投稿を添える。
 候補の `trend` に {"source": "meme_search", ...} を入れる。url は X の一番いいねの多い投稿(無ければ根拠の記事)。
+X を調べられなかったミームには x_posts を付けない(「投稿が0件だった」と区別する)。X が使えなくても 1. だけで成り立つ。
 失敗しても空を返すだけ(配信は止めない)。
 """
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
@@ -20,7 +22,7 @@ from pathlib import Path
 from . import explain, xclient
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "ops" / "meme_search_prompt.md"
-TIMEOUT = 420          # 秒。ウェブ検索を何度もするので解説(300秒)より長め。収集全体の上限は600秒
+TIMEOUT = 300          # 秒。実測は2〜3分。収集全体の上限(600秒)には本文・予定の取得も入るので、これ以上延ばさない
 MAX_MEMES = 15         # 1地域あたり
 REGIONS = ("日本", "海外")
 X_HOURS = 72           # 何日も続く流行りなので直近3日の投稿を見る
@@ -46,10 +48,20 @@ def _parse(out: str) -> list[dict]:
             "origin": str(d.get("origin") or "").strip(),
             "how": str(d.get("how") or "").strip(),
             "scale": str(d.get("scale") or "").strip(),
+            "since": str(d.get("since") or "").strip() or "不明",
             "x_terms": [str(t).strip() for t in d.get("x_terms") or [] if len(str(t).strip()) >= 2][:4],
-            "sources": [str(u) for u in d.get("sources") or [] if str(u).startswith("http")][:3],
+            "sources": [str(u) for u in d.get("sources") or [] if _is_url(str(u))][:3],
         })
     return memes[:MAX_MEMES]
+
+
+def _is_url(u: str) -> bool:
+    try:
+        p = urllib.parse.urlsplit(u)
+        p.port  # 不正なポートは ValueError
+        return p.scheme in ("http", "https") and bool(p.hostname) and not re.search(r"\s", u)
+    except ValueError:
+        return False
 
 
 def _search_region(region: str, today: date) -> list[dict]:
@@ -66,25 +78,24 @@ def search_list(today: date | None = None) -> list[dict]:
     """日本と海外を別々の claude で並列に調べる(1回で両方を頼むと検索が浅く、それぞれ数件しか出なかった)。"""
     with ThreadPoolExecutor(max_workers=len(REGIONS)) as pool:
         lists = list(pool.map(lambda r: _search_region(r, today or date.today()), REGIONS))
-    seen, out = set(), []
+    out: dict[str, dict] = {}
     for m in (m for lst in lists for m in lst):
-        if m["name"] not in seen:
-            seen.add(m["name"])
-            out.append(m)
-    return out
+        if m["name"] not in out or (m["sources"] and not out[m["name"]]["sources"]):  # 同名なら出典のある方
+            out[m["name"]] = m
+    return list(out.values())
 
 
 def x_evidence(meme: dict, keys: list[str]) -> dict:
-    """x_terms で直近の人気投稿を引き、投稿数・いいねの最大・上位の投稿を返す。失敗は空の裏付け。"""
+    """x_terms で直近の人気投稿を引き、投稿数・いいねの最大・上位の投稿を返す。調べられなければ {}。"""
     if not meme["x_terms"]:
-        return {"x_posts": 0}
+        return {}
     q = "(" + " OR ".join(xclient._term(t) for t in meme["x_terms"]) + ")"
     q += xclient._window_clause(X_HOURS) + " -filter:replies"
     try:
         tweets = xclient.fetch_with_retry(q, "Top", X_MAX, keys, retries=2)
     except xclient.XClientError as e:
         print(f"  ミーム: X 検索失敗 {meme['name']} ({type(e).__name__})", file=sys.stderr)
-        return {"x_posts": 0}
+        return {}
     tweets = [t for t in tweets if not xclient._is_rt(t)]
     tweets.sort(key=lambda t: t.get("likeCount") or 0, reverse=True)
     return {
@@ -97,13 +108,23 @@ def x_evidence(meme: dict, keys: list[str]) -> dict:
     }
 
 
+def _source_url(meme: dict) -> str:
+    """根拠の記事の URL に、ミーム名の位置へ飛ぶ指定(#:~:text=)を付ける。
+    1本のまとめ記事が複数のミームの根拠になるので、そのままだと URL の重複除去(同じ日の候補同士・
+    直近に配信した記事)で別のミームまで消えてしまう。"""
+    if not meme["sources"]:
+        return ""
+    base = urllib.parse.urldefrag(meme["sources"][0]).url
+    return f"{base}#:~:text={urllib.parse.quote(meme['name_original'], safe='')}"
+
+
 def candidates(hours: float | None = None) -> list[dict]:
     memes = search_list()
     print(f"  ミーム: 流行っているミームの一覧 {len(memes)} 件", file=sys.stderr)
     if not memes:
         return []
     try:
-        keys = xclient.load_keys()
+        keys = xclient.load_keys() if xclient.ENABLED else []
     except Exception as e:  # 鍵が無くても一覧だけで続ける
         print(f"  ミーム: X の鍵を読めず裏付けなしで続行 ({type(e).__name__})", file=sys.stderr)
         keys = []
@@ -111,10 +132,12 @@ def candidates(hours: float | None = None) -> list[dict]:
         with ThreadPoolExecutor(max_workers=4) as pool:
             evid = list(pool.map(lambda m: x_evidence(m, keys), memes))
     else:
-        evid = [{"x_posts": 0} for _ in memes]
+        evid = [{} for _ in memes]
     out = []
     for m, ev in zip(memes, evid):
-        url = ev.get("x_top_url") or (m["sources"][0] if m["sources"] else "")
+        url = ev.get("x_top_url") or _source_url(m)
+        if not url:  # 出典を示せないものは候補にしない
+            continue
         out.append({
             "text": f"{m['name']}（{m['region']}）: {m['origin']}",
             "viewCount": 0,
@@ -127,7 +150,7 @@ def candidates(hours: float | None = None) -> list[dict]:
             "media": "X" if ev.get("x_top_url") else "ウェブ",
             "body": "",
             "trend": {"source": "meme_search", "name": m["name"], "name_original": m["name_original"],
-                      "region": m["region"], "sources": m["sources"], **{k: v for k, v in ev.items()
+                      "region": m["region"], "since": m["since"], "sources": m["sources"], **{k: v for k, v in ev.items()
                                                                        if k != "x_top_url"}},
         })
     return out

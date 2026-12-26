@@ -484,11 +484,11 @@ def test_fetch_extra_push_unknown_is_none(session):
 
 
 def test_morning_subscribers_uses_resolved_genres(session):
-    """停止済みジャンルだけ(例: ミーム)の購読者は数えず、統合済み(暗号資産→株)は数える(Worker と一致)。"""
+    """停止済みジャンルだけ(例: ビジネス)の購読者は数えず、統合済み(暗号資産→株)は数える(Worker と一致)。"""
     session.add_all([
         Subscriber(line_user_id="U_active", enabled_genres=["AI"], is_onboarded=True, morning_enabled=True),
         Subscriber(line_user_id="U_merged", enabled_genres=["暗号資産"], is_onboarded=True, morning_enabled=True),
-        Subscriber(line_user_id="U_disabled", enabled_genres=["ミーム"], is_onboarded=True, morning_enabled=True),
+        Subscriber(line_user_id="U_disabled", enabled_genres=["ビジネス"], is_onboarded=True, morning_enabled=True),
         Subscriber(line_user_id="U_unknown", enabled_genres=["存在しない"], is_onboarded=True, morning_enabled=True),
     ])
     session.commit()

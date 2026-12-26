@@ -316,3 +316,66 @@ def test_ingested_watch_digest_roundtrip(monkeypatch, tmp_path, session, state_f
     items = digest.items_of_digest(session, d.id)
     assert [it.title for it in items] == ["Claude Code の新機能"]
     assert items[0].source_urls == ["https://x.com/ClaudeDevs/status/1"]
+
+
+def test_collect_while_x_is_stopped_makes_no_x_request(monkeypatch, tmp_path, state_file):
+    """X の取得元が終了している間(xclient.ENABLED=False)は、鍵があっても一度も問い合わせず、ニュースだけで raw を作る。
+    監視アカウントの取得期間も進めない。"""
+    from unittest.mock import Mock
+    calls = {n: Mock(return_value=[]) for n in ("_request", "fetch_with_retry", "collect", "fetch_balance")}
+    keep = monkeypatch.setattr
+    keep(pl.xclient, "ENABLED", False)
+
+    def setattr_(obj, name, value):  # _collect が入れる差し替えのうち、X への問い合わせは Mock のままにする
+        keep(obj, name, calls[name] if obj is pl.xclient and name in calls else value)
+    monkeypatch.setattr = setattr_
+    keep(pl.xclient, "_request", calls["_request"])
+    raw = _collect(monkeypatch, tmp_path, None)
+    for m in calls.values():
+        m.assert_not_called()
+    assert raw["genres"]["株"][0]["text"] == "株見出し" and raw["genres"][WG] == []
+    assert raw["x_usage"] is None and raw["watch"] is None
+
+
+def test_x_is_stopped_by_default():
+    """本番の既定値。conftest がテスト中だけ True にするので、ソースの値を確かめる。"""
+    from pathlib import Path
+    assert "\nENABLED = False\n" in Path(pl.xclient.__file__).read_text(encoding="utf-8")
+
+
+def test_collect_starts_meme_search_first_and_keeps_display_order(monkeypatch, tmp_path, state_file):
+    """数分かかるミームの調査は最初に始める(後ろだと時間切れの日に収集全体の上限を超える)。raw の並びは表示順のまま。"""
+    started = []
+    monkeypatch.setattr(pl, "_recaps", lambda genres, day: {})
+    monkeypatch.setattr(pl, "_drop_delivered", lambda cands, day: None)
+
+    class Serial:  # 1本ずつ順に動かして、始める順を確かめる
+        def __init__(self, max_workers): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def shutdown(self, wait): pass
+        def submit(self, fn): return SimpleNamespace(result=lambda: fn())
+        def map(self, fn, it): return [(started.append(g), fn(g))[1] for g in it]
+    monkeypatch.setattr(pl, "ThreadPoolExecutor", Serial)
+    raw = _collect(monkeypatch, tmp_path, lambda *a: [], genres_arg="株,AI,ミーム")
+    assert started == ["ミーム", "株", "AI"]
+    assert list(raw["genres"]) == ["株", "AI", "ミーム"]
+
+
+def test_collect_runs_market_and_schedule_alongside_genres(monkeypatch, tmp_path, state_file):
+    """市況・予定はジャンルの収集と同時に進む(後から順に取ると、ミームの調査が時間切れの日に全体の上限を超える)。
+    ジャンルの収集を、市況と予定が終わるまで止めておいても終わる=順番待ちになっていない。"""
+    import threading
+    done = {"market": threading.Event(), "schedule": threading.Event()}
+    alongside = []
+    keep = monkeypatch.setattr
+
+    def news(g, settings):
+        alongside.append(all(e.wait(5) for e in done.values()))
+        return [{"source": "news", "text": f"{g}見出し", "url": f"https://n/{g}"}]
+    swap = {"_newsfeed_candidates": news,
+            "fetch_market": lambda: (done["market"].set(), [])[1],
+            "fetch": lambda: (done["schedule"].set(), {"schedule": [], "results": []})[1]}
+    monkeypatch.setattr = lambda obj, name, value: keep(obj, name, swap.get(name, value))
+    raw = _collect(monkeypatch, tmp_path, lambda *a: [], genres_arg="株")
+    assert alongside == [True] and raw["genres"]["株"]

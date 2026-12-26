@@ -412,8 +412,8 @@ describe("設定済みの postback", () => {
     ]);
   });
 
-  it("旧キー(暗号資産・ロボティクス・ミーム)を持つ既存購読者も3本柱へ安全に解決される", async () => {
-    db.raw.exec(`UPDATE subscriber SET enabled_genres = '["暗号資産","ロボティクス","ミーム"]', pending_genres = '[]'`);
+  it("旧キー(暗号資産・ロボティクス・ビジネス)を持つ既存購読者も3本柱へ安全に解決される", async () => {
+    db.raw.exec(`UPDATE subscriber SET enabled_genres = '["暗号資産","ロボティクス","ビジネス"]', pending_genres = '[]'`);
     await post([pb("show_settings")]);
     expect(lastTexts()[0]).toContain("・ジャンル: マーケット / テック・ロボ");
     await post([pb("genre_edit")]);
@@ -421,8 +421,8 @@ describe("設定済みの postback", () => {
     expect(lastTexts()[0]).toContain("現在の選択: マーケット / テック・ロボ");
   });
 
-  it("編集途中の pending に旧キー(暗号資産・ミーム)が残っていても、トグル時に canonical へ正規化して外せる", async () => {
-    db.raw.exec(`UPDATE subscriber SET onboarding_step = 'genres', pending_genres = '["暗号資産","ミーム"]'`);
+  it("編集途中の pending に旧キー(暗号資産・ビジネス)が残っていても、トグル時に canonical へ正規化して外せる", async () => {
+    db.raw.exec(`UPDATE subscriber SET onboarding_step = 'genres', pending_genres = '["暗号資産","ビジネス"]'`);
     await post([pb("genre:株")]);
     expect(sub().pending_genres).toBe("[]");
     expect(lastTexts()[0]).not.toContain("現在の選択");
@@ -796,7 +796,7 @@ describe("AI解説", () => {
       db.raw.exec("UPDATE subscriber SET morning_enabled = 0");
       seedSub("U2", { enabled_genres: "[]" });
       seedSub("U3", { is_onboarded: 0 });
-      seedSub("U4", { enabled_genres: '["ミーム"]' });
+      seedSub("U4", { enabled_genres: '["ビジネス"]' });
       line.used = { totalUsage: 199 };
       await press();
       expect(dispatches()).toHaveLength(1);

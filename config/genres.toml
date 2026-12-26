@@ -52,7 +52,8 @@
 #
 # ※2026-12-08 A2 刷新: 読者の関心軸に合わせ 3本柱「マーケット(key=株)」「実用AI(key=AI)」「テック・ロボ(key=テクノロジー)」に再編。
 #   既存 DB・購読者設定を壊さないよう代表3キーを維持し、暗号資産→株 / ロボティクス→テクノロジーへ統合(enabled=false)、
-#   ミームは設定で無効化(enabled=false)。競合・監視アカウントは現状維持。
+#   競合・監視アカウントは現状維持。
+# ※2026-12-26 スタートアップ・ヘルスケア(key=健康)を追加、ミームを再開、ビジネスを停止。
 
 [[genre]]
 key = "株"
@@ -162,7 +163,8 @@ keywords = [
   "iPhone", "Android", "電気自動車", "量子コンピュータ", "宇宙開発",
 ]
 gn_queries_ja = [
-  { terms = ["大規模障害", "情報漏えい", "サイバー攻撃", "ランサムウェア"], max = 4 },
+  # security = true: 候補に印を付け、選定が全滅した日の原文配信から外す(重大なものだけを選べないため)
+  { terms = ["大規模障害", "情報漏えい", "サイバー攻撃", "ランサムウェア"], max = 4, security = true },
 ]
 keywords_en = [
   "humanoid robot", "robotics", "autonomous vehicle", "physical AI", "semiconductor", "TSMC", "SpaceX", "Boston Dynamics",
@@ -237,6 +239,39 @@ feeds = [
 ]
 
 [[genre]]
+key = "健康"
+label = "ヘルスケア"
+news_max = 40
+dedupe_days = 14
+note = "医療 AI・ヘルステック・新薬・医療機器・制度変更など、医療と健康の分野で実際に変わったこと。健康法や商品紹介は採らない。3本柱の件数には数えない(2026-12-26 配信開始)。"
+# 先頭8語が Google ニュース日本語の主クエリ。「健康」「睡眠」「ダイエット」のような一般語は健康法・商品紹介ばかり拾うので入れない。
+keywords = [
+  "医療AI", "ヘルステック", "デジタルヘルス", "新薬", "創薬", "医療機器", "再生医療", "オンライン診療",
+  "ヘルスケア", "感染症", "ワクチン", "診療報酬", "薬価", "治験", "介護テック",
+]
+gn_queries_ja = [
+  { terms = ["ヘルスケア AI", "感染症", "ワクチン", "診療報酬", "薬価", "治験", "介護テック", "薬事承認"], max = 8 },
+]
+keywords_en = [
+  "medical AI", "healthcare AI", "digital health", "health tech", "AI drug discovery", "FDA approves", "FDA clears", "medical device",
+  "GLP-1", "gene therapy", "clinical trial", "wearable",
+]
+exclude = ["必ず儲かる", "稼げる", "LINE登録", "推奨銘柄", "爆上げ", "プレゼント企画"]
+exclude_accounts = [
+  "WhaleNewsDaily", "DeepLeaksHQ", "MarioNawfal", "AutismCapital", "WatcherGuru",
+  "unusual_whales", "Polymarket", "Kalshi",
+]
+feeds = [
+  { url = "https://rss.itmedia.co.jp/rss/2.0/mn_medical.xml", name = "MONOist 医療機器", hours = 48 },
+  { url = "https://www.statnews.com/feed/", name = "STAT", hours = 48 },
+  { url = "https://www.medtechdive.com/feeds/news/", name = "MedTech Dive", hours = 48 },
+  { url = "https://www.biopharmadive.com/feeds/news/", name = "BioPharma Dive", hours = 48 },
+  { url = "https://medcitynews.com/feed/", name = "MedCity News", hours = 48 },
+  { url = "https://techcrunch.com/category/biotech-health/feed/", name = "TechCrunch Health", hours = 48 },
+  { url = "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml", name = "FDA", hours = 48 },
+]
+
+[[genre]]
 key = "競合"
 private = true
 dedupe_days = 60
@@ -252,40 +287,8 @@ watch = true
 note = "管理画面で登録した X アカウント(例: @ClaudeDevs)の、前回の取り込みから今回までの全投稿。要約はキュレーションが行う。"
 
 [[genre]]
-key = "ビジネス"
-note = "企業・起業・業界動向(国内/海外スタートアップ含む)。"
-keywords = [
-  "ビジネス", "スタートアップ", "起業", "経営", "M&A", "業界動向",
-  "上場", "資金調達", "新規事業", "海外スタートアップ",
-]
-
-[[genre]]
-key = "健康"
-note = "医療・健康・ヘルスケア。WHO 等の世界的トピックも。"
-keywords = [
-  "健康", "医療", "病気", "新薬", "ワクチン", "感染症",
-  "メンタルヘルス", "睡眠", "栄養", "WHO", "ダイエット",
-]
-
-# ---- 停止・統合済みジャンル(過去記事の表示・設定互換のため定義を残し enabled = false にする) ----
-
-[[genre]]
-key = "暗号資産"
-label = "仮想通貨"
-enabled = false
-merged_into = "株"
-note = "2026-12-08 「マーケット(key=株)」へ統合。過去記事の表示と既存購読者の互換のため定義を残す。"
-
-[[genre]]
-key = "ロボティクス"
-enabled = false
-merged_into = "テクノロジー"
-note = "2026-12-08 「テック・ロボ(key=テクノロジー)」へ統合。過去記事の表示と既存購読者の互換のため定義を残す。"
-
-[[genre]]
 key = "ミーム"
-enabled = false
-note = "2026-12-08 設定で無効化(xnewsbot/memes.py 等のコードは残置。enabled = true に戻せば再開可能)。"
+note = "いま日本と海外で流行っているネットミーム。調べ方は xnewsbot/memes.py。平日は新しく流行り出したものだけ、月曜は流行っているもの全部。2026-12-08 に停止し、12-26 に再開。"
 dedupe_days = 14
 weekly_recap = "mon"
 min_faves = 5000
@@ -307,4 +310,28 @@ news_max = 40
 feeds = [
   { url = "https://knowyourmeme.com/news.rss", name = "Know Your Meme" },
   { url = "https://knowyourmeme.com/newsfeed.rss", name = "Know Your Meme" },
+]
+
+# ---- 停止・統合済みジャンル(過去記事の表示・設定互換のため定義を残し enabled = false にする) ----
+
+[[genre]]
+key = "暗号資産"
+label = "仮想通貨"
+enabled = false
+merged_into = "株"
+note = "2026-12-08 「マーケット(key=株)」へ統合。過去記事の表示と既存購読者の互換のため定義を残す。"
+
+[[genre]]
+key = "ロボティクス"
+enabled = false
+merged_into = "テクノロジー"
+note = "2026-12-08 「テック・ロボ(key=テクノロジー)」へ統合。過去記事の表示と既存購読者の互換のため定義を残す。"
+
+[[genre]]
+key = "ビジネス"
+enabled = false
+note = "2026-12-26 停止(配信したことは無い。スタートアップの動きは「スタートアップ」で扱う)。過去の設定の互換のため定義を残す。"
+keywords = [
+  "ビジネス", "スタートアップ", "起業", "経営", "M&A", "業界動向",
+  "上場", "資金調達", "新規事業", "海外スタートアップ",
 ]

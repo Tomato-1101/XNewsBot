@@ -70,7 +70,7 @@ def _feed(genre: str, f: dict) -> dict:
 
 
 def _gn_extra(genre: str, field: str, q: dict | list) -> dict:
-    """gn_queries_ja / gn_queries_en の1要素を {terms, max} に正規化する。"""
+    """gn_queries_ja / gn_queries_en の1要素を {terms, max} に正規化する(security = true があれば残す)。"""
     if isinstance(q, list):
         terms = [str(t).strip() for t in q if str(t).strip()]
         mx = None
@@ -90,7 +90,10 @@ def _gn_extra(genre: str, field: str, q: dict | list) -> dict:
         raise ValueError(
             f"genres.toml: {genre} の {field} は {GN_QUERY_MAX_TERMS} 語以下にしてください({len(terms)} 語): {q}"
         )
-    return {"terms": terms, "max": mx}
+    out = {"terms": terms, "max": mx}
+    if isinstance(q, dict) and q.get("security"):
+        out["security"] = True
+    return out
 
 
 def _xq(genre: str, q: dict) -> dict:

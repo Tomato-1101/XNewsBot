@@ -71,11 +71,11 @@ def test_genre_toggle_off(session, messenger):
 
 
 def test_genre_toggle_normalizes_legacy_pending_keys(session, messenger):
-    """編集途中(pending)に旧キー(暗号資産・ミーム)が残っていても、トグル時に canonical に正規化して正しく外せる。"""
+    """編集途中(pending)に旧キー(暗号資産・ビジネス)が残っていても、トグル時に canonical に正規化して正しく外せる。"""
     _onboard(session, messenger)
     sub = _sub(session)
     sub.onboarding_step = "genres"
-    sub.pending_genres = ["暗号資産", "ミーム"]
+    sub.pending_genres = ["暗号資産", "ビジネス"]
     session.add(sub)
     session.commit()
 

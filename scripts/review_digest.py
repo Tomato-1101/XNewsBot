@@ -46,6 +46,15 @@ SCHEMA = {
 }
 
 
+def _meme_since(raw: dict, genre: str, item: dict) -> str:
+    """ミームの調査が書いた「流行り出した時期」(根拠にした候補の trend.since)。無ければ空。"""
+    cands = raw["genres"].get(genre) or []
+    for i in item.get("source_idxs") or []:
+        if isinstance(i, int) and 0 <= i < len(cands) and (cands[i].get("trend") or {}).get("since"):
+            return cands[i]["trend"]["since"]
+    return ""
+
+
 def build_input(raw: dict, curated: dict) -> dict:
     items = []
     by_genre: dict[str, int] = {}
@@ -58,12 +67,18 @@ def build_input(raw: dict, curated: dict) -> dict:
             if it.get("importance") == "big" and it.get("detail"):
                 # 統合で detail を書き直させるので全文を渡す(冒頭だけだと元の詳細の事実が落ちる)
                 row["detail"] = it["detail"]
+            since = _meme_since(raw, genre, it)
+            if since:
+                row["meme_since"] = since
             items.append(row)
     prefs = raw.get("preferences") if isinstance(raw.get("preferences"), dict) else {}
     return {
+        "date": raw.get("date") or "",
         "public_counts": {"total": sum(by_genre.values()), "by_genre": by_genre},
         "items": items,
         "recent_titles": raw.get("recent_titles") or {},
+        # ミームは月曜(recaps にキーがある日。中身は空のこともある)だけ、配信済みの物も出し直す
+        "meme_recap_day": "ミーム" in (raw.get("recaps") or {}),
         "preferences": {"good": prefs.get("good") or [], "bad": prefs.get("bad") or []},
     }
 

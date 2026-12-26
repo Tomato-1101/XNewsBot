@@ -45,7 +45,7 @@ def test_is_due_slot_disabled_or_no_genre():
     when = datetime(2026, 6, 8, 22, 0, tzinfo=JST)
     assert not scheduler.is_due(_onboarded(evening_enabled=False), when, "evening")
     assert not scheduler.is_due(_onboarded(enabled_genres=[]), when, "evening")
-    assert not scheduler.is_due(_onboarded(enabled_genres=["ミーム"]), when, "evening")
+    assert not scheduler.is_due(_onboarded(enabled_genres=["ビジネス"]), when, "evening")
     assert scheduler.is_due(_onboarded(enabled_genres=["暗号資産"]), when, "evening")
     assert not scheduler.is_due(_onboarded(is_onboarded=False), when, "evening")
 
@@ -53,7 +53,7 @@ def test_is_due_slot_disabled_or_no_genre():
 def test_run_now_rejects_subscriber_with_only_disabled_genres(session, messenger, monkeypatch):
     import contextlib
 
-    sub = _onboarded(line_user_id="Udisabled", enabled_genres=["ミーム"])
+    sub = _onboarded(line_user_id="Udisabled", enabled_genres=["ビジネス"])
     session.add(sub)
     session.commit()
 

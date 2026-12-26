@@ -13,6 +13,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
+# 候補の根拠なし(source_idxs が空)で週のまとめを作ってよいジャンル。ミームも recaps が付くが、まとめは作らない。
+RECAP_ITEM_GENRES = {"競合"}
+# 原文のまま届けるときの上限。候補がそのまま並ぶので、件数を絞る前提のジャンルは目安の件数で止める。
+# ミームの候補は記事の原文ではなく調査の説明で、新しいかどうかの選別もされていないので出さない。
+# テック・ロボのセキュリティは重大なものだけを届ける決まりだが、原文のままでは重大かどうかを選べないので出さない。
+ORIGINAL_SKIP = {"テクノロジー": re.compile(r"漏えい|漏洩|漏れ|流出|誤送信|サイバー|不正アクセス|不正ログイン|不正利用|乗っ取り|ハッキング|ランサム|"
+                                        r"脆弱性|マルウェア|フィッシング|DDoS|ウイルス感染|セキュリティ|障害")}
+ORIGINAL_MAX = {"スタートアップ": 6, "健康": 4, "ミーム": 0}
 
 
 def validate(raw: dict, result: dict) -> dict:
@@ -26,6 +34,7 @@ def validate(raw: dict, result: dict) -> dict:
         raise ValueError("全ジャンルのキーが必要")
     result = {**result, "genres": genres}
     count = 0
+    recaps = RECAP_ITEM_GENRES & set(raw.get("recaps") or {})
     for genre, items in genres.items():
         if not isinstance(items, list):
             raise ValueError("ニュース配列が不正")
@@ -46,12 +55,12 @@ def validate(raw: dict, result: dict) -> dict:
             idxs = item.get("source_idxs")
             if not isinstance(idxs, list) or any(type(i) is not int or not 0 <= i < len(raw["genres"][genre]) for i in idxs):
                 raise ValueError("source_idxsが不正")
-            # 週のまとめ(raw の recaps があるジャンル)は配信履歴から作るので、候補の根拠が無くてよい
+            # 競合の週のまとめ(raw の recaps がある日)は配信履歴から作るので、候補の根拠が無くてよい
             if not idxs and not (genre == "株" and raw.get("indicator_results")) \
-                    and genre not in (raw.get("recaps") or {}):
+                    and genre not in recaps:
                 raise ValueError("根拠が空")
             # 週のまとめ(根拠なし)は通常のニュースの big 枠を使わない
-            big += item["importance"] == "big" and (bool(idxs) or genre not in (raw.get("recaps") or {}))
+            big += item["importance"] == "big" and (bool(idxs) or genre not in recaps)
             count += 1
         if big > 3:
             raise ValueError("bigが3件超")
@@ -64,14 +73,23 @@ def original_news(raw: dict) -> dict:
     """日本語記事の見出しと概要を原文のまま届ける。URLはingestがsource_idxsから引く。"""
     genres = {g: [] for g in raw["genres"]}
     seen_titles, seen_urls = set(), set()
+    # 印の付いた記事は、同じ記事が別のジャンルの候補にあっても出さない(先に「出した物」として登録しておく)
+    for c in (c for cands in raw["genres"].values() for c in cands if c.get("security")):
+        seen_titles.add(re.sub(r"\s+", "", c.get("text", "")).casefold())
+        seen_urls.add(c.get("url", "").strip())
     for genre, candidates in raw["genres"].items():
         for i, c in enumerate(candidates):
+            if len(genres[genre]) >= ORIGINAL_MAX.get(genre, len(candidates)):
+                break
             title = c.get("text", "").strip()
             url = c.get("url", "").strip()
             normalized = re.sub(r"\s+", "", title).casefold()
             if c.get("source") != "news" or not re.search(r"[ぁ-んァ-ヶ一-龯]", title):
                 continue
             if urlsplit(url).scheme not in ("https", "http") or not urlsplit(url).netloc:
+                continue
+            if c.get("security") or (genre in ORIGINAL_SKIP and
+                                     ORIGINAL_SKIP[genre].search(f"{title} {c.get('summary') or ''}")):
                 continue
             if not title or normalized in seen_titles or url in seen_urls:
                 continue
