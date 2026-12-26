@@ -1021,3 +1021,30 @@ def test_collect_logs_source_breakdown_and_strips_internal_src(monkeypatch, tmp_
     assert "Bloomberg=1" in line and "CNBC=0" in line
     raw = json.loads(out.read_text(encoding="utf-8"))
     assert all("_src" not in c for c in raw["genres"]["株"])
+
+
+def test_quote_page_filter_drops_only_english_ticker_pages():
+    """英語の銘柄ページは落とし、時価総額を伝える通常の記事は残す。"""
+    page = nf.FeedItem(title="Jong Shyn Shipbuilding Co., Ltd. Market Cap – TPEX:2644", url="https://a.test/1",
+                              source="A", published=None, origin="feed")
+    article = nf.FeedItem(title="Nvidia Reaches $5 Trillion Market Cap – What Drove the Rally",
+                                 url="https://a.test/2", source="A", published=None, origin="feed")
+    assert pl._not_quote_page([page, article]) == [article]
+
+
+def test_merge_news_prefers_direct_link_over_google_news_redirect():
+    """同じ見出しなら、概要の無い Google ニュースの転送 URL より直リンクの記事を同じ位置に残す(逆は置き換えない)。"""
+    title = "倉庫ロボのA社、シリーズAで10億円を調達"
+    gn = nf.FeedItem(title=title, url="https://news.google.com/rss/articles/x", source="GN", published=None, origin="feed")
+    other = nf.FeedItem(title="別の記事", url="https://news.google.com/rss/articles/y", source="GN", published=None, origin="feed")
+    rss = nf.FeedItem(title=title, url="https://bridge.test/a", source="BRIDGE", published=None, origin="feed", summary="概要")
+    out = pl.merge_news([[gn, other], [rss]], labels=["gn:ja", "rss:BRIDGE"])
+    assert [(c["url"], c["_src"]) for c in out] == [("https://bridge.test/a", "rss:BRIDGE"),
+                                                   ("https://news.google.com/rss/articles/y", "gn:ja")]
+    assert out[0]["summary"] == "概要"
+    assert [c["url"] for c in pl.merge_news([[rss], [gn]])] == ["https://bridge.test/a"]
+    # 上限に達した後に来た直リンクでも置き換え、件数は増やさない
+    assert [c["url"] for c in pl.merge_news([[gn, other], [rss]], limit=1)] == ["https://bridge.test/a"]
+    # 話題の大きさ(trend)付きの候補は、転送 URL でも残す
+    trend = {**nf.as_candidate(gn), "trend": {"source": "yahoo_realtime"}}
+    assert pl.merge_news([[trend], [rss]]) == [trend]

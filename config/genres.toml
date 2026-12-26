@@ -196,6 +196,47 @@ feeds = [
 ]
 
 [[genre]]
+key = "スタートアップ"
+label = "スタートアップ・造船"
+news_max = 50
+dedupe_days = 14
+note = "資金調達・新規上場・買収など、投資の対象になりそうな未上場企業の動きと、造船業(AI・ロボット導入、自動運航船、投資・再編)。3本柱の件数には数えない(2026-12-26 追加)。"
+# 先頭8語が Google ニュース日本語の主クエリ。造船は埋もれないよう gn_queries_ja / gn_queries_en で別枠にする。
+keywords = [
+  "資金調達", "スタートアップ", "シリーズA", "シリーズB", "プレシリーズA", "シードラウンド", "ベンチャーキャピタル", "ユニコーン企業",
+  "造船", "自動運航船", "自律運航船",
+]
+gn_queries_ja = [
+  { terms = ["造船", "造船所", "造船業", "今治造船", "名村造船", "ジャパンマリンユナイテッド", "自動運航船", "自律運航船"], max = 12 },
+]
+keywords_en = [
+  "startup funding", "startup raises", "seed funding", "Series A funding", "Series B funding", "Series C funding", "venture funding", "funding round",
+  "startup", "venture capital", "shipbuilding", "shipbuilder", "shipyard", "autonomous ship", "autonomous vessel",
+]
+gn_queries_en = [
+  { terms = ["shipbuilding", "shipbuilder", "shipyard AI", "shipyard robot", "autonomous ship", "autonomous vessel", "Saronic", "HD Hyundai"], max = 8 },
+]
+exclude = ["必ず儲かる", "稼げる", "LINE登録", "推奨銘柄", "爆上げ", "プレゼント企画"]
+exclude_accounts = [
+  "WhaleNewsDaily", "DeepLeaksHQ", "MarioNawfal", "AutismCapital", "WatcherGuru",
+  "unusual_whales", "Polymarket", "Kalshi",
+]
+feeds = [
+  { url = "https://thebridge.jp/feed", name = "BRIDGE", hours = 48 },
+  { url = "https://36kr.jp/feed", name = "36Kr Japan" },
+  { url = "https://techcrunch.com/category/startups/feed/", name = "TechCrunch Startups" },
+  { url = "https://techcrunch.com/category/venture/feed/", name = "TechCrunch Venture" },
+  { url = "https://news.crunchbase.com/feed/", name = "Crunchbase News", hours = 48 },
+  { url = "https://www.eu-startups.com/feed/", name = "EU-Startups", hours = 48 },
+  { url = "https://sifted.eu/feed", name = "Sifted", filter = true, hours = 48 },
+  { url = "https://www.techinasia.com/feed", name = "Tech in Asia", filter = true },
+  { url = "https://gcaptain.com/feed/", name = "gCaptain", filter = true, hours = 48 },
+  { url = "https://splash247.com/feed/", name = "Splash247", filter = true, hours = 48 },
+  { url = "https://maritime-executive.com/articles.rss", name = "Maritime Executive", filter = true },
+  { url = "https://www.navalnews.com/feed/", name = "Naval News", filter = true },
+]
+
+[[genre]]
 key = "競合"
 private = true
 dedupe_days = 60

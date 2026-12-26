@@ -130,6 +130,20 @@ def test_curation_tuning_config_fields():
         assert len(xclient.build_keyword_query(genres.keywords_en(g), "en", 24, genres.excludes(g))) <= 512 - 20
 
 
+def test_startup_shipbuilding_genre():
+    """スタートアップ・造船(2026-12-26 追加): テック・ロボの次に出し、3本柱の件数・非公開には入れない。
+    X が使えない日でも成り立つよう、造船は Google ニュースの別枠で必ず検索する。"""
+    g = "スタートアップ"
+    assert genres.GENRES[g]["label"] == "スタートアップ・造船"
+    assert genres.display_genres(["競合", g, "テクノロジー"]) == ["テクノロジー", g, "競合"]
+    assert g in genres.SELECTABLE_KEYS
+    assert not genres.is_public_pillar(g) and not genres.is_private(g)
+    assert genres.dedupe_days(g) == 14
+    assert "造船" not in genres.keywords(g)[:8]  # 主クエリは資金調達、造船は別枠
+    assert "造船" in genres.gn_queries_ja(g)[0]["terms"]
+    assert "shipbuilding" in genres.gn_queries_en(g)[0]["terms"]
+
+
 def test_gn_queries_and_feed_hours_validation():
     assert genres._feed("T", {"url": "https://e.com/rss", "name": "E", "hours": 48})["hours"] == 48.0
     with pytest.raises(ValueError, match="hours"):

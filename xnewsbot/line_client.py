@@ -118,7 +118,7 @@ def settings_summary_text(sub: Subscriber) -> str:
 # 廃止したジャンル(特大など)の過去記事は OTHER_COLOR で出す。
 GENRE_COLORS = {"AI": "#4F46E5", "株": "#0F766E", "テクノロジー": "#0369A1",
                 "暗号資産": "#B45309", "ロボティクス": "#6D28D9", "競合": "#BE123C",
-                "ミーム": "#A21CAF"}
+                "ミーム": "#A21CAF", "スタートアップ": "#B45309"}
 OTHER_COLOR = "#475569"   # 上記以外のジャンル
 TITLE_COLOR = "#111111"
 TEXT_COLOR = "#222222"

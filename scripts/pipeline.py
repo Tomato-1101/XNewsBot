@@ -103,6 +103,8 @@ GN_QUERY_TERMS = 8  # Google ニュース検索に使う先頭キーワード数
 # 株ジャンルの Google ニュース枠の大半(15件中10件)を占めていたので見出しで落とす。
 # 指数ページ(「日経平均株価の指数情報・推移」)も同じく中身が無い。
 QUOTE_PAGE_MARKS = ("株価・株式情報", "指数情報・推移")
+# 英語の銘柄ページ(「〇〇 Market Cap – NYSE:XXX」)。取引所:銘柄コードで終わる見出しだけ(通常の記事を落とさない)。
+QUOTE_PAGE_RE = re.compile(r"\bMarket Cap [–-] [A-Z]+:\S+$")
 # 再掲を避けるためキュレーションに渡す「直近の配信見出し」の範囲(raw の date の前日〜N日前)。
 RECENT_DAYS = 3
 # 新モデルの登録一覧(trends.PINNED)をラウンドロビンの外で先に入れる件数の上限。
@@ -144,8 +146,13 @@ def _norm_title(s: str) -> str:
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", s or "").lower())
 
 
+def _is_gn_link(url: str) -> bool:
+    return url.startswith("https://news.google.com/")
+
+
 def _not_quote_page(items: list) -> list:
-    return [it for it in items if not any(m in it.title for m in QUOTE_PAGE_MARKS)]
+    return [it for it in items if not any(m in it.title for m in QUOTE_PAGE_MARKS)
+            and not QUOTE_PAGE_RE.search(it.title.strip())]
 
 
 def _mentions(item, terms: list[str]) -> bool:
@@ -173,19 +180,28 @@ def merge_news(sources: list[list], limit: int = NEWS_PER_GENRE, pinned: int = 0
     要素は FeedItem か、候補の形の dict(trends の候補。trend キー付き)のどちらでもよい。
     labels を渡したときは、採用された候補に取得元ラベル `_src` を付与する(集計後に取り除く)。"""
     seen_url: set[str] = set()
-    seen_title: set[str] = set()
+    seen_title: dict[str, int] = {}  # 正規化見出し -> out の位置
     out: list[dict] = []
 
     def add(it, label: str | None) -> None:
         c = dict(it) if isinstance(it, dict) else newsfeeds.as_candidate(it)
         nt = _norm_title(c["text"])
-        if c["url"] in seen_url or (nt and nt in seen_title):
+        if c["url"] in seen_url:
+            return
+        if label is not None:
+            c["_src"] = label
+        if nt and nt in seen_title:
+            # 同じ見出しなら、概要も本文も取れない Google ニュースの転送 URL より直リンクの記事を残す
+            pos = seen_title[nt]
+            if "trend" not in out[pos] and _is_gn_link(out[pos]["url"]) and not _is_gn_link(c["url"]):
+                seen_url.add(c["url"])
+                out[pos] = c
+            return
+        if len(out) >= limit:  # 上限後も上の置き換えだけは続ける
             return
         seen_url.add(c["url"])
         if nt:
-            seen_title.add(nt)
-        if label is not None:
-            c["_src"] = label
+            seen_title[nt] = len(out)
         out.append(c)
 
     pin_srcs = sources[:pinned]
@@ -199,7 +215,7 @@ def merge_news(sources: list[list], limit: int = NEWS_PER_GENRE, pinned: int = 0
     depth = max((len(s) for s in rest), default=0)
     for i in range(depth):
         for src, lbl in zip(rest, rest_lbls):
-            if i < len(src) and len(out) < limit:
+            if i < len(src):
                 add(src[i], lbl)
     return out
 
@@ -786,7 +802,8 @@ def _advance_watch_state(raw: dict, cur_genres: dict, local_date: date) -> None:
 # 2026-12-08 3本柱(マーケット=株 / 実用AI=AI / テック・ロボ=テクノロジー)＋競合。
 # 競合は AI と同じ組: AI 教育・AI コミュニティの話で、同じ出来事が AI の候補にも出やすい。
 # マーケット(株)とテック・ロボ(テクノロジー)をもう1組にする(raw が 300KB 未満なら1セッションで横断処理)。
-CURATE_GROUPS = [["AI", "競合"], ["株", "テクノロジー"]]
+# スタートアップ(・造船)も AI と同じ組: 資金調達の記事は AI 企業が多く、AI の候補と重なりやすい。
+CURATE_GROUPS = [["AI", "スタートアップ", "競合"], ["株", "テクノロジー"]]
 # raw がこれ未満なら分割しない。1セッションで読み切れる大きさなら、組をまたぐ重複を避けられる
 # 1セッションの方がよい(288KB では問題なく、489KB で文脈があふれ自動圧縮が走った。2026-10-02 実測)。
 SPLIT_MIN_BYTES = 300_000
