@@ -908,16 +908,6 @@ def test_dump_raw_roundtrips_genre_context_and_recaps():
     assert max(len(line) for line in text.splitlines()) < 2000
 
 
-def test_drop_delivered_keeps_all_memes_on_recap_day(monkeypatch, session):
-    monday, friday = date(2026, 11, 23), date(2026, 11, 20)
-    _add_digest(session, friday - timedelta(days=1), "ミーム", [("前", "https://x/m")])
-    _use_session(monkeypatch, session)
-    for day, kept in ((monday, ["https://x/m", "https://x/m"]), (friday, [])):
-        cands = {"ミーム": [{"url": "https://x/m", "trend": {"source": "meme_search"}}, {"url": "https://x/m"}]}
-        pl._drop_delivered(cands, day)
-        assert [c["url"] for c in cands["ミーム"]] == kept       # 月曜は取得元を問わず残す
-
-
 def test_newsfeed_candidates_runs_extra_gn_queries_and_feed_hours(monkeypatch):
     """追加 GN クエリ(gn_queries_ja)が別枠で max 件まで取得され、フィード個別の hours が fetch_feed に渡る。"""
     gn_calls = []
@@ -1048,15 +1038,6 @@ def test_merge_news_prefers_direct_link_over_google_news_redirect():
     # 話題の大きさ(trend)付きの候補は、転送 URL でも残す
     trend = {**nf.as_candidate(gn), "trend": {"source": "yahoo_realtime"}}
     assert pl.merge_news([[trend], [rss]]) == [trend]
-
-
-def test_recaps_keep_meme_key_when_history_unreadable(monkeypatch):
-    """月曜に配信履歴を読めなくても「流行っているもの全部の日」だと伝わる(ミームのキーは残す)。"""
-    def boom():
-        raise RuntimeError("db")
-    monkeypatch.setattr(pl, "get_session", boom)
-    assert pl._recaps(["ミーム", "競合"], date(2026, 11, 23)) == {"ミーム": []}
-    assert pl._recaps(["ミーム"], date(2026, 11, 24)) == {}
 
 
 def test_security_search_mark_survives_dedupe_and_original_news_drops_it(monkeypatch):

@@ -136,18 +136,18 @@ def test_disabled_only_subscriber_is_skipped_in_push_pending_alert(monkeypatch, 
 
 
 def test_due_marks_quiet_genre_only_subscriber_as_done(monkeypatch, session):
-    """ミームだけの購読者に新着が無い日: 送らずに配信済みにする。未配信のまま残すと、復旧処理が全員のジャンルを集め直す。
+    """ヘルスケアだけの購読者に新着が無い日: 送らずに配信済みにする。未配信のまま残すと、復旧処理が全員のジャンルを集め直す。
     どのジャンルにも記事が無い日は収集の失敗とみなし、未配信のまま次回に委ねる。"""
     from datetime import datetime
     from zoneinfo import ZoneInfo
     from tests.conftest import FakeMessenger, curated_items
     messenger = FakeMessenger()
     setup_pipeline(monkeypatch, session, messenger)
-    session.add(Subscriber(line_user_id="meme-user", enabled_genres=["ミーム"], is_onboarded=True))
+    session.add(Subscriber(line_user_id="health-user", enabled_genres=["健康"], is_onboarded=True))
     session.commit()
     day = datetime.now(ZoneInfo("Asia/Tokyo")).date()
     args = SimpleNamespace(user=None, due=True, slot="morning", date=None)
-    for g in ("AI", "ミーム"):
+    for g in ("AI", "健康"):
         pl.digest.ingest_curated(session, g, day, "morning", [], [])
     pl.cmd_push(args)
     assert not messenger.pushes and session.get(Subscriber, 2).last_morning_on is None

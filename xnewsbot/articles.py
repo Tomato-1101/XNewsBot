@@ -59,8 +59,6 @@ def is_target(cand: dict) -> bool:
     """本文取得の対象か(ニュース候補・直リンク・有料媒体以外・HTML らしい URL)。"""
     if cand.get("source") != "news":
         return False
-    if (cand.get("trend") or {}).get("source") == "meme_search":  # 調査で書いた説明だけで足り、出典は長いまとめ記事が多い
-        return False
     url = cand.get("url") or ""
     if not url.startswith(("http://", "https://")):
         return False

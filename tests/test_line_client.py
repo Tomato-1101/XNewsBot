@@ -1489,7 +1489,7 @@ def test_fetch_quota_passes_timeout_to_every_call(monkeypatch):
 
 def test_overflow_with_only_small_items_does_not_crash():
     """原文配信の日は全件 small になる。5通に入りきらなくても落ちず、省略件数まで合う。"""
-    genres = ["株", "AI", "テクノロジー", "スタートアップ", "健康", "競合", "ミーム"]
+    genres = ["株", "AI", "テクノロジー", "スタートアップ", "健康", "競合", "監視アカウント"]
     grouped = {g: [_small(r, g, score=30) for r in range(1, 61)] for g in genres}
     for g, items in grouped.items():
         for it in items:

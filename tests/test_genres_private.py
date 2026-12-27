@@ -144,19 +144,17 @@ def test_startup_shipbuilding_genre():
     assert "shipbuilding" in genres.gn_queries_en(g)[0]["terms"]
 
 
-def test_healthcare_and_meme_genres():
-    """ヘルスケア(key=健康)とミーム(2026-12-26 配信開始・再開): 選べて、3本柱の件数・非公開には入れない。"""
+def test_healthcare_genre():
+    """ヘルスケア(key=健康)(2026-12-26 配信開始)。ミームは 12-28 に廃止: 選べて、3本柱の件数・非公開には入れない。"""
     assert genres.GENRES["健康"]["label"] == "ヘルスケア"
-    for g in ("健康", "ミーム"):
-        assert g in genres.SELECTABLE_KEYS
-        assert not genres.is_public_pillar(g) and not genres.is_private(g)
-        assert genres.dedupe_days(g) == 14
+    assert "健康" in genres.SELECTABLE_KEYS and "ミーム" not in genres.SELECTABLE_KEYS
+    assert not genres.is_public_pillar("健康") and not genres.is_private("健康")
+    assert genres.dedupe_days("健康") == 14
     assert genres.display_genres(["ミーム", "競合", "健康", "スタートアップ", "監視アカウント"]) == [
-        "スタートアップ", "健康", "競合", "監視アカウント", "ミーム"]
+        "スタートアップ", "健康", "競合", "監視アカウント"]
     # 一般語は健康法・商品紹介ばかり拾うので入れない
     assert not {"健康", "睡眠", "ダイエット", "栄養"} & set(genres.keywords("健康"))
     assert genres.gn_queries_ja("健康") and genres.keywords_en("健康") and genres.feeds("健康")
-    assert "meme_search" in genres.trend_sources("ミーム")
 
 
 def test_gn_queries_and_feed_hours_validation():

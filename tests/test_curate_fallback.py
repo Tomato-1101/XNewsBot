@@ -158,24 +158,12 @@ def test_weekly_recap_item_may_have_no_sources(raw):
     cf.validate(raw, result)
 
 
-def test_meme_item_needs_source_even_on_recap_day(raw):
-    """ミームは月曜(recaps のキーあり)でも、根拠の無い記事を通さない。"""
-    raw['genres']['ミーム'] = [{'text': 'ミームA', 'source': 'news', 'url': 'https://example.com/m'}]
-    raw['recaps'] = {'ミーム': []}
-    result = cf.original_news(raw)
-    item = dict(title='今週のミームまとめ', summary='', detail='', importance='small', score=40, genres=['ミーム'], source_idxs=[0])
-    result['genres']['ミーム'] = [item]
-    cf.validate(raw, result)
-    item['source_idxs'] = []
-    with pytest.raises(ValueError, match='根拠が空'): cf.validate(raw, result)
-
-
-def test_original_news_leaves_out_memes_and_caps_healthcare(raw):
-    """選定が全滅した日の原文配信: ミームの調査結果は出さず、ヘルスケアは目安の件数で止める。"""
-    for g in ('ミーム', '健康'):
+def test_original_news_caps_healthcare(raw):
+    """選定が全滅した日の原文配信: ヘルスケアは目安の件数で止める。"""
+    for g in ('健康',):
         raw['genres'][g] = [{'text': f'{g}の話題{i}', 'source': 'news', 'url': f'https://example.com/{g}/{i}'} for i in range(12)]
     got = cf.original_news(raw)['genres']
-    assert got['ミーム'] == [] and len(got['健康']) == 4
+    assert len(got['健康']) == 4
 
 
 def test_original_news_leaves_out_security_in_tech(raw):

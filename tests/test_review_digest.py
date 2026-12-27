@@ -425,20 +425,3 @@ def test_format_detail_lines_truncates_long_reason_to_80_chars():
         'merged': [],
     })
     assert lines == [f'  レビュー除外 [AI]: 見出し（理由: {"あ" * 80}）']
-
-
-def test_build_input_tells_meme_recap_day(raw, curated):
-    """月曜(recaps にミームのキーがある日。中身が空でも)だけ true。"""
-    assert rd.build_input(raw, curated)['meme_recap_day'] is False
-    assert rd.build_input({**raw, 'recaps': {'競合': []}}, curated)['meme_recap_day'] is False
-    assert rd.build_input({**raw, 'recaps': {'ミーム': []}}, curated)['meme_recap_day'] is True
-
-
-def test_build_input_passes_meme_since(raw, curated):
-    """平日に「前から続いているミーム」を外せるよう、調査が書いた時期をレビューに渡す。"""
-    raw = {**raw, 'genres': {**raw['genres'], 'ミーム': [{'text': 'A', 'trend': {'since': '2026年10月から'}}, {'text': 'B'}]}}
-    item = dict(title='A', summary='', detail='', importance='small', score=40, genres=['ミーム'])
-    curated = {**curated, 'genres': {**curated['genres'], 'ミーム': [{**item, 'source_idxs': [0]}, {**item, 'source_idxs': [1]}]}}
-    rows = [r for r in rd.build_input(raw, curated)['items'] if r['id'].startswith('ミーム/')]
-    assert rd.build_input({**raw, 'date': '2026-12-26'}, curated)['date'] == '2026-12-26'
-    assert rows[0]['meme_since'] == '2026年10月から' and 'meme_since' not in rows[1]

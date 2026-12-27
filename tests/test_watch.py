@@ -343,27 +343,8 @@ def test_x_is_stopped_by_default():
     assert "\nENABLED = False\n" in Path(pl.xclient.__file__).read_text(encoding="utf-8")
 
 
-def test_collect_starts_meme_search_first_and_keeps_display_order(monkeypatch, tmp_path, state_file):
-    """数分かかるミームの調査は最初に始める(後ろだと時間切れの日に収集全体の上限を超える)。raw の並びは表示順のまま。"""
-    started = []
-    monkeypatch.setattr(pl, "_recaps", lambda genres, day: {})
-    monkeypatch.setattr(pl, "_drop_delivered", lambda cands, day: None)
-
-    class Serial:  # 1本ずつ順に動かして、始める順を確かめる
-        def __init__(self, max_workers): pass
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def shutdown(self, wait): pass
-        def submit(self, fn): return SimpleNamespace(result=lambda: fn())
-        def map(self, fn, it): return [(started.append(g), fn(g))[1] for g in it]
-    monkeypatch.setattr(pl, "ThreadPoolExecutor", Serial)
-    raw = _collect(monkeypatch, tmp_path, lambda *a: [], genres_arg="株,AI,ミーム")
-    assert started == ["ミーム", "株", "AI"]
-    assert list(raw["genres"]) == ["株", "AI", "ミーム"]
-
-
 def test_collect_runs_market_and_schedule_alongside_genres(monkeypatch, tmp_path, state_file):
-    """市況・予定はジャンルの収集と同時に進む(後から順に取ると、ミームの調査が時間切れの日に全体の上限を超える)。
+    """市況・予定はジャンルの収集と同時に進む(後から順に取ると、取得元の応答が遅い日に全体の上限を超える)。
     ジャンルの収集を、市況と予定が終わるまで止めておいても終わる=順番待ちになっていない。"""
     import threading
     done = {"market": threading.Event(), "schedule": threading.Event()}

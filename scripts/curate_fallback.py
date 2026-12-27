@@ -13,14 +13,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
-# 候補の根拠なし(source_idxs が空)で週のまとめを作ってよいジャンル。ミームも recaps が付くが、まとめは作らない。
+# 候補の根拠なし(source_idxs が空)で週のまとめを作ってよいジャンル。
 RECAP_ITEM_GENRES = {"競合"}
 # 原文のまま届けるときの上限。候補がそのまま並ぶので、件数を絞る前提のジャンルは目安の件数で止める。
-# ミームの候補は記事の原文ではなく調査の説明で、新しいかどうかの選別もされていないので出さない。
 # テック・ロボのセキュリティは重大なものだけを届ける決まりだが、原文のままでは重大かどうかを選べないので出さない。
 ORIGINAL_SKIP = {"テクノロジー": re.compile(r"漏えい|漏洩|漏れ|流出|誤送信|サイバー|不正アクセス|不正ログイン|不正利用|乗っ取り|ハッキング|ランサム|"
                                         r"脆弱性|マルウェア|フィッシング|DDoS|ウイルス感染|セキュリティ|障害")}
-ORIGINAL_MAX = {"スタートアップ": 6, "健康": 4, "ミーム": 0}
+ORIGINAL_MAX = {"スタートアップ": 6, "健康": 4}
 
 
 def validate(raw: dict, result: dict) -> dict:

@@ -53,7 +53,7 @@
 # ※2026-12-08 A2 刷新: 読者の関心軸に合わせ 3本柱「マーケット(key=株)」「実用AI(key=AI)」「テック・ロボ(key=テクノロジー)」に再編。
 #   既存 DB・購読者設定を壊さないよう代表3キーを維持し、暗号資産→株 / ロボティクス→テクノロジーへ統合(enabled=false)、
 #   競合・監視アカウントは現状維持。
-# ※2026-12-26 スタートアップ・ヘルスケア(key=健康)を追加、ミームを再開、ビジネスを停止。
+# ※2026-12-26 スタートアップ・ヘルスケア(key=健康)を追加、ビジネスを停止。12-28 ミームを廃止。
 
 [[genre]]
 key = "株"
@@ -286,32 +286,6 @@ label = "監視アカウント"
 watch = true
 note = "管理画面で登録した X アカウント(例: @ClaudeDevs)の、前回の取り込みから今回までの全投稿。要約はキュレーションが行う。"
 
-[[genre]]
-key = "ミーム"
-note = "いま日本と海外で流行っているネットミーム。調べ方は xnewsbot/memes.py。平日は新しく流行り出したものだけ、月曜は流行っているもの全部。2026-12-08 に停止し、12-26 に再開。"
-dedupe_days = 14
-weekly_recap = "mon"
-min_faves = 5000
-min_faves_en = 30000
-keywords = ["ネットミーム", "ミーム", "構文", "流行ってる", "バズってる", "大喜利", "インターネット老人会"]
-keywords_en = ["meme", "memes", "viral trend", "internet trend"]
-x_queries = [
-  { query = "lang:ja min_faves:10000 -filter:replies", max = 40, min_faves = 10000 },
-  { query = "lang:en min_faves:50000 -filter:replies", max = 30, min_faves = 50000 },
-]
-exclude = ["プレゼント企画", "フォロー&RT", "フォロー＆RT", "フォローとRT", "抽選で", "応募方法", "#PR", "ガチャ",
-  "ミームコイン", "ミーム株", "meme coin", "memecoin", "meme stock"]
-exclude_accounts = [
-  "WhaleNewsDaily", "DeepLeaksHQ", "MarioNawfal", "AutismCapital", "WatcherGuru",
-  "unusual_whales", "Polymarket", "Kalshi",
-]
-trend_sources = ["meme_search", "yahoo_realtime"]
-news_max = 40
-feeds = [
-  { url = "https://knowyourmeme.com/news.rss", name = "Know Your Meme" },
-  { url = "https://knowyourmeme.com/newsfeed.rss", name = "Know Your Meme" },
-]
-
 # ---- 停止・統合済みジャンル(過去記事の表示・設定互換のため定義を残し enabled = false にする) ----
 
 [[genre]]
@@ -335,3 +309,8 @@ keywords = [
   "ビジネス", "スタートアップ", "起業", "経営", "M&A", "業界動向",
   "上場", "資金調達", "新規事業", "海外スタートアップ",
 ]
+
+[[genre]]
+key = "ミーム"
+enabled = false
+note = "2026-12-28 停止(本人「もう要らない、消して」)。調査のコードも消した。過去記事の表示の互換のため定義だけ残す。"

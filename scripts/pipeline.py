@@ -407,10 +407,6 @@ def _long_feed_dedupe_days(genre: str) -> dict[str, int]:
     return out
 
 
-def _is_meme(genre: str) -> bool:
-    return "meme_search" in trend_sources(genre)
-
-
 def _drop_delivered(cands_by_genre: dict[str, list[dict]], day: date) -> None:
     """配信済みの出典 URL の候補を除く(その場で書き換え。DB は読むだけ)。
     - dedupe_days のあるジャンル: 全候補を対象に直近 dedupe_days 日の配信済み URL を除く。
@@ -435,9 +431,7 @@ def _drop_delivered(cands_by_genre: dict[str, list[dict]], day: date) -> None:
             print(f"  {g}: 配信済みの記事を読めず除外なしで続行 ({type(e).__name__}: {e})", file=sys.stderr)
             continue
         if days:
-            # ミームは月曜(週のまとめの日)に流行っているもの全部を出すので、その日は配信済みでも残す
-            keep = _is_meme(g) and is_recap_day(g, day)
-            fresh = [c for c in cands if keep or c.get("url") not in seen]
+            fresh = [c for c in cands if c.get("url") not in seen]
             print(f"  {g}: 配信済み(直近{days}日)の候補を {len(cands) - len(fresh)} 件除外", file=sys.stderr)
         else:
             fresh = [
@@ -485,8 +479,6 @@ def _recaps(genres: list[str], day: date) -> dict[str, list[dict]]:
                 ).all()
         except Exception as e:
             print(f"  {g}: 配信履歴を読めず週のまとめなしで続行 ({type(e).__name__}: {e})", file=sys.stderr)
-            if _is_meme(g):  # キーの有無で「全部出す日」を伝えているので、履歴が無くてもキーは残す
-                out[g] = []
             continue
         out[g] = [{"date": d.isoformat(), "title": t, "summary": sm} for d, t, sm in rows]
     return out
@@ -682,7 +674,7 @@ def cmd_collect(args) -> None:
         n_off = sum(1 for t in tweets if t.get("_official"))
         return g, [_trim(t) for t in tweets] + news, len(tweets), n_off, news, x_counts, news_counts
 
-    # 市況と予定はジャンルの収集と同時に進める。後から順に取ると、ミームの調査が時間切れになった日に
+    # 市況と予定はジャンルの収集と同時に進める。後から順に取ると、取得元の応答が遅い日に
     # 待ち時間が足し算になり、deliver.sh の上限(600秒)を超えて全ジャンルが落ちる。
     side = ThreadPoolExecutor(max_workers=2)
     mkt_job = side.submit(market.fetch_market)
@@ -691,9 +683,7 @@ def cmd_collect(args) -> None:
 
     stats: dict[str, tuple[int, int, list[dict], dict[str, int], dict[str, int]]] = {}
     with ThreadPoolExecutor(max_workers=min(3, len(genres))) as pool:
-        # 数分かかるミームの調査を最初に始める(後ろに並べると、時間切れの日に収集全体の上限を超えて全ジャンルが落ちる)
-        order = sorted(genres, key=lambda g: not _is_meme(g))
-        for g, cands, n_x, n_off, news, x_counts, news_counts in pool.map(_one, order):
+        for g, cands, n_x, n_off, news, x_counts, news_counts in pool.map(_one, genres):  # 入力順を保つ
             cands_by_genre[g] = cands
             stats[g] = (n_x, n_off, news, x_counts, news_counts)
 
@@ -846,8 +836,7 @@ def _advance_watch_state(raw: dict, cur_genres: dict, local_date: date) -> None:
 # 競合は AI と同じ組: AI 教育・AI コミュニティの話で、同じ出来事が AI の候補にも出やすい。
 # マーケット(株)とテック・ロボ(テクノロジー)をもう1組にする(raw が 300KB 未満なら1セッションで横断処理)。
 # スタートアップ(・造船)とヘルスケア(健康)も AI と同じ組: 資金調達や医療 AI の記事は AI の候補と重なりやすい。
-# ミームは重なる相手が無いので、候補の少ない方の組に置く。
-CURATE_GROUPS = [["AI", "スタートアップ", "健康", "競合"], ["株", "テクノロジー", "ミーム"]]
+CURATE_GROUPS = [["AI", "スタートアップ", "健康", "競合"], ["株", "テクノロジー"]]
 # raw がこれ未満なら分割しない。1セッションで読み切れる大きさなら、組をまたぐ重複を避けられる
 # 1セッションの方がよい(288KB では問題なく、489KB で文脈があふれ自動圧縮が走った。2026-10-02 実測)。
 SPLIT_MIN_BYTES = 300_000
@@ -924,7 +913,7 @@ def cmd_merge(args) -> None:
 
 
 def _nothing_new(session, sub: Subscriber, slot: str, day: date) -> bool:
-    """購読ジャンルが全部「取り込み済みで0件」か(平日のミームだけの購読など)。
+    """購読ジャンルが全部「取り込み済みで0件」か(スタートアップだけの購読など)。
     その回のどのジャンルにも記事が無いときは収集の失敗とみなして False(次回に委ねる)。"""
     genres = display_genres(sub.enabled_genres)
     return (not digest.missing_genres(session, genres, day, slot)

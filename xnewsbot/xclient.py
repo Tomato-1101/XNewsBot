@@ -49,7 +49,7 @@ EN_MIN_FAVES = 500
 EN_MIN_VIEWS_FLOOR = 100_000
 
 
-# twitterapi.io は 2026-12-19 で終了した(HTTP 410)。False の間は X への問い合わせ(検索・監視アカウント・ミームの裏付け・
+# twitterapi.io は 2026-12-19 で終了した(HTTP 410)。False の間は X への問い合わせ(検索・監視アカウント・
 # 残高)を全部省き、LINE にも X の残高を出さない。代わりの取得元を付けたら True に戻す。
 ENABLED = False
 
