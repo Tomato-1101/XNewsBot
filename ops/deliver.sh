@@ -267,11 +267,11 @@ elif [ "$COLLECT_RC" -ne 0 ]; then
   log "collect に失敗 (exit=$COLLECT_RC)"; exit 1
 fi
 
-# 1.5) 「今日のClaude機能」の紹介文を、記事選びと並行して裏で作る(取り込みの前に待ち合わせる)。
+# 1.5) 「今日のTips」の紹介文を、記事選びと並行して裏で作る(取り込みの前に待ち合わせる)。
 # 付随の1件なので、失敗してもニュースの配信は止めない(紹介文を作れない日は短い紹介になる)。
 TIP="${RAW%_raw.json}_tip.json"
 rm -f "$TIP"
-run_with_timeout 900 "$PY" scripts/feature_tip.py --raw "$RAW" --out "$TIP" >> "$LOG" 2>&1 &
+run_with_timeout 960 "$PY" scripts/feature_tip.py --raw "$RAW" --out "$TIP" >> "$LOG" 2>&1 &
 TIP_PID=$!
 
 # 2) キュレーション(ヘッドレス Claude Code, Read/Write のみ)
@@ -430,7 +430,7 @@ fi
 
 # 3) 取り込み(slot は raw から自動)
 LAST_FAIL="ニュースのDB取り込み失敗"
-wait "$TIP_PID" || log "今日のClaude機能を作れず、紹介なしで配信(終了コード $?)"
+wait "$TIP_PID" || log "今日のTipsを作れず、紹介なしで配信(終了コード $?)"
 TIP_PID=""
 TIP_OPT=""; [ -s "$TIP" ] && TIP_OPT="--tip $TIP"   # パスに空白は入らない(DATE_OPT と同じ理由で文字列展開)
 if ! "$PY" scripts/pipeline.py ingest --raw "$RAW" --curated "$CUR" $TIP_OPT >> "$LOG" 2>&1; then

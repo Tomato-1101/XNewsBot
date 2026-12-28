@@ -1,0 +1,177 @@
+# 「今日のCodex Tips」で紹介する機能の一覧。書き方と決まりは claude_features.toml と同じ。
+# xnewsbot/feature_tip.py が、Claude の一覧に2つおきに1つずつ挟んで使う。
+
+[[feature]]
+id = "codex-agents-md"
+name = "AGENTS.md（決まりを毎回読ませる）"
+about = "プロジェクトの決まりを書いておくと、Codex が作業の前に毎回読む"
+url = "https://learn.chatgpt.com/docs/agent-configuration/agents-md"
+importance = 8
+
+[[feature]]
+id = "codex-app"
+name = "Codex アプリ"
+about = "パソコンで複数の作業を並べて頼み、変更を見て直す画面"
+url = "https://learn.chatgpt.com/docs/app"
+importance = 8
+
+[[feature]]
+id = "codex-permission-modes"
+name = "許可モード"
+about = "どこまで自動で進めさせ、どこで確認を求めさせるかを切り替える"
+url = "https://learn.chatgpt.com/docs/permission-modes"
+importance = 8
+
+[[feature]]
+id = "codex-models"
+name = "モデルと考える深さの選び方"
+about = "作業の重さに合わせてモデルを選ぶ。使用量との兼ね合い"
+url = "https://learn.chatgpt.com/docs/models"
+importance = 8
+
+[[feature]]
+id = "codex-best-practices"
+name = "Codex への上手な頼み方"
+about = "目的・材料・終わりの条件の伝え方など、公式のコツ"
+url = "https://learn.chatgpt.com/guides/best-practices"
+importance = 8
+
+[[feature]]
+id = "codex-cloud"
+name = "Codex Cloud"
+about = "パソコンを閉じても、クラウドで開発の作業を進めさせる"
+url = "https://learn.chatgpt.com/docs/cloud"
+importance = 7
+
+[[feature]]
+id = "codex-skills"
+name = "スキル"
+about = "決まった手順を教えて、必要な時に使わせる"
+url = "https://learn.chatgpt.com/docs/build-skills"
+importance = 7
+
+[[feature]]
+id = "codex-automations"
+name = "定期実行（オートメーション）"
+about = "決まった時刻に自動で作業をさせる"
+url = "https://learn.chatgpt.com/docs/automations"
+importance = 7
+
+[[feature]]
+id = "codex-code-review"
+name = "コードレビュー"
+about = "変更を出す前に、Codex に間違いを探させる"
+url = "https://learn.chatgpt.com/docs/code-review"
+importance = 7
+
+[[feature]]
+id = "codex-long-running"
+name = "長い作業を任せる"
+about = "目標を決めて、時間のかかる作業を最後まで進めさせる"
+url = "https://learn.chatgpt.com/docs/long-running-work"
+importance = 7
+
+[[feature]]
+id = "codex-cli"
+name = "Codex CLI"
+about = "ターミナルから Codex を使う。始め方とよく使う操作"
+url = "https://learn.chatgpt.com/docs/codex/cli"
+importance = 7
+
+[[feature]]
+id = "codex-memories"
+name = "記憶（メモリ）"
+about = "前の作業で分かった好みや決まりを、次の作業でも使わせる"
+url = "https://learn.chatgpt.com/docs/customization/memories"
+importance = 6
+
+[[feature]]
+id = "codex-worktrees"
+name = "並行作業（worktree）"
+about = "同じコードで複数の作業を、混ざらないように同時に進める"
+url = "https://learn.chatgpt.com/docs/environments/git-worktrees"
+importance = 6
+
+[[feature]]
+id = "codex-subagents"
+name = "サブエージェント"
+about = "調べ物などを別の Codex に分けて同時に進める"
+url = "https://learn.chatgpt.com/docs/agent-configuration/subagents"
+importance = 6
+
+[[feature]]
+id = "codex-browser"
+name = "アプリの中のブラウザ"
+about = "作った画面を開いて、見た目や動きを確かめさせる"
+url = "https://learn.chatgpt.com/docs/browser"
+importance = 6
+
+[[feature]]
+id = "codex-computer-use"
+name = "コンピュータ操作"
+about = "画面を見て、パソコンのアプリを代わりに操作させる"
+url = "https://learn.chatgpt.com/docs/computer-use"
+importance = 6
+
+[[feature]]
+id = "codex-mobile"
+name = "スマホから使う"
+about = "外出先から作業の様子を見て、続きを頼む"
+url = "https://learn.chatgpt.com/docs/mobile"
+importance = 6
+
+[[feature]]
+id = "codex-mcp"
+name = "MCP（外部の道具とつなぐ）"
+about = "資料やデザインツールなど、外の情報を Codex に使わせる"
+url = "https://learn.chatgpt.com/docs/extend/mcp"
+importance = 6
+
+[[feature]]
+id = "codex-ide"
+name = "エディタの拡張機能"
+about = "VS Code などのエディタの中で、開いているコードを見ながら頼む"
+url = "https://learn.chatgpt.com/docs/codex/ide"
+importance = 6
+
+[[feature]]
+id = "codex-images-in"
+name = "画像を渡して頼む"
+about = "画面の写真やデザイン画を見せて、作らせる・直させる"
+url = "https://learn.chatgpt.com/docs/image-inputs"
+importance = 5
+
+[[feature]]
+id = "codex-images-out"
+name = "画像の生成"
+about = "アイコンや素材の画像を、作業の中で作らせる"
+url = "https://learn.chatgpt.com/docs/image-generation"
+importance = 5
+
+[[feature]]
+id = "codex-import"
+name = "ほかの道具からの引っ越し"
+about = "ほかの AI の開発ツールの設定や作業を Codex に移す"
+url = "https://learn.chatgpt.com/docs/import"
+importance = 5
+
+[[feature]]
+id = "codex-remote"
+name = "離れたパソコンにつなぐ"
+about = "別のパソコンやサーバーの上で Codex に作業させる"
+url = "https://learn.chatgpt.com/docs/remote-connections"
+importance = 5
+
+[[feature]]
+id = "codex-github"
+name = "GitHub との連携"
+about = "GitHub の上で Codex にレビューや修正を頼む"
+url = "https://learn.chatgpt.com/docs/third-party/github"
+importance = 5
+
+[[feature]]
+id = "codex-hooks"
+name = "フック"
+about = "決まったタイミングで自動の処理を必ず走らせる"
+url = "https://learn.chatgpt.com/docs/hooks"
+importance = 4

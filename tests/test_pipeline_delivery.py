@@ -147,7 +147,7 @@ def test_due_marks_quiet_genre_only_subscriber_as_done(monkeypatch, session):
     session.commit()
     day = datetime.now(ZoneInfo("Asia/Tokyo")).date()
     args = SimpleNamespace(user=None, due=True, slot="morning", date=None)
-    for g in ("AI", "健康", *pl.TIP_KEYS):  # 今日のClaude機能も作れなかった日
+    for g in ("AI", "健康", *pl.ALWAYS_KEYS):  # オープンモデルも0件、今日のTipsも作れなかった日
         pl.digest.ingest_curated(session, g, day, "morning", [], [])
     pl.cmd_push(args)
     assert not messenger.pushes and session.get(Subscriber, 2).last_morning_on is None

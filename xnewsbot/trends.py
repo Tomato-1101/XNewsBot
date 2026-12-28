@@ -13,7 +13,7 @@ newsfeeds.as_candidate と同じ(pipeline.merge_news でニュース候補とそ
   見出しを引いて候補にする(見出しが無い語は候補にしない)。
 - Google トレンド急上昇 RSS(関連ニュースつき): 関連ニュースの先頭を候補にする。
 - はてなブックマーク人気エントリー RSS(RDF・ブクマ数つき): ブクマ数の多い順。
-- 新しい AI モデルの公開(AI ジャンル用。2026-10-02 追加。マイナーなものまで拾うため):
+- 新しい AI モデルの公開(オープンモデル用。2026-10-02 追加。マイナーなものまで拾うため):
   OpenRouter の新規掲載モデル(API・鍵なし)と、Hugging Face の組織ウォッチ+急上昇の新規モデル(API・鍵なし)。
   HF の「新規」は createdAt(リポジトリ作成時刻)ではなく、このプログラムが初めて見た時刻で判定する
   (非公開で作ってから公開したモデルは createdAt が古いため。状態は DB と同じ場所の seen_models.json)。
@@ -36,6 +36,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -68,14 +69,17 @@ HF_TREND_WINDOW_H = 72    # 公開から時間が経っても伸びるのは数�
 HF_TREND_MIN_SCORE = 20
 HF_SEEN_MAX_AGE_D = 30    # createdAt がこれより古いものは「初めて見た」でも新規扱いしない(緩い上限)
 HF_SEEN_KEEP_D = 60       # 初めて見た時刻の記録をこの日数で捨てる(HF_SEEN_MAX_AGE_D より長く持つ)
+HF_SEEN_STALE_D = 3       # 記録がこの日数より古いまま(収集を止めていた)なら、記録が無い時と同じに扱う
 HF_NO_DL_AGE_D = 3        # ダウンロード0のまま作成からこの日数を超えたものは水増し・放置とみなして出さない
-HF_README_CHARS = 350     # 説明文(README 冒頭)の長さ
+HF_README_CHARS = 900     # 説明文(README 冒頭)の長さ
 HF_README_MAX_BYTES = 30000
 HF_README_BUDGET_S = 10   # README の取得全体をこの秒数で打ち切る(取れた分だけ説明を付ける)
 HF_TIMEOUT = 8            # 1リクエストの上限
-HF_BUDGET_S = 10          # 全組織の取得をこの秒数で打ち切る(取れた分だけで続ける)
+HF_RETRY_WAIT_S = 3       # 混雑で断られた(429)時に、1回だけ待ってやり直す
+HF_BUDGET_S = 20          # 全組織の取得をこの秒数で打ち切る(取れた分だけで続ける)
 HF_WORKERS = 6
 HF_MAX = 30
+HF_REMIX_MAX = 6          # うち、他の組織のモデルを元にした改造版の上限(人気の1本に改造版が何本も並び、新しい中小のモデルが押し出されるため)
 # Hot は interval の期間内の注目度順。毎朝の配信なので短い窓(3日)で「いま読まれている」論文を取る
 ALPHAXIV_URL = "https://api.alphaxiv.org/papers/v3/feed?pageNum=0&sort=Hot&interval=3%20Days&pageSize={n}"
 ALPHAXIV_TIMEOUT = 20
@@ -86,7 +90,7 @@ ALPHAXIV_ABS = "https://www.alphaxiv.org/abs/"
 ALPHAXIV_SUMMARY_CHARS = 600   # 英語要約(paper_summary.summary)の長さ。詳しい解説の材料にする
 ALPHAXIV_BODY_CHARS = 2000     # 要旨(abstract)の長さ。全文を渡す(上限は安全網)
 HF_TREND_EXPAND = "&".join(f"expand[]={f}" for f in
-                           ("createdAt", "likes", "downloads", "trendingScore", "pipeline_tag"))
+                           ("createdAt", "likes", "downloads", "trendingScore", "pipeline_tag", "tags", "safetensors"))
 
 # 監視する Hugging Face の組織(中国・欧米の主要ラボ、音声・画像・動画、日本の国内モデル)
 HF_ORGS = [
@@ -96,6 +100,10 @@ HF_ORGS = [
     "stabilityai", "Lightricks", "Wan-AI", "kyutai", "sesame", "cartesia", "fishaudio", "ResembleAI",
     "nari-labs", "FunAudioLLM", "SakanaAI", "pfnet", "elyza", "sbintuitions", "llm-jp", "cyberagent",
     "tokyotech-llm", "LGAI-EXAONE", "openbmb", "CohereLabs",
+    # 2026-12-29 オープンモデル欄のために追加(欧米・韓国・中国の中小、国内)
+    "arcee-ai", "LiquidAI", "poolside", "upstage", "Nanbeige", "Motif-Technologies", "internlm", "OpenGVLab",
+    "HuggingFaceTB", "NousResearch", "ServiceNow-AI", "tiiuae", "swiss-ai", "PrimeIntellect", "stockmark", "rinna",
+    "skt", "naver-hyperclovax", "ai21labs", "jinaai", "rednote-hilab", "Kwaipilot", "Tongyi-MAI",
 ]
 # 量子化・変換の再配布をするだけの投稿者(新モデルの公開ではない)
 HF_REDISTRIBUTORS = {a.lower() for a in (
@@ -348,6 +356,34 @@ def openrouter_models(hours: float | None = 24) -> list[dict]:
     return out
 
 
+def _get_hf(url: str):
+    try:
+        return _get_json(url, HF_TIMEOUT)
+    except urllib.error.HTTPError as e:
+        if e.code != 429:
+            raise
+        time.sleep(HF_RETRY_WAIT_S)
+        return _get_json(url, HF_TIMEOUT)
+
+
+def _hf_facts(m: dict) -> dict:
+    """モデル一覧の印から、大きさ(パラメータ数)・使ってよい条件・日本語対応・元になったモデルを読む。無ければ入れない。"""
+    tags = [str(t) for t in m.get("tags") or []]
+    total = (m.get("safetensors") or {}).get("total")
+    base = [t.rsplit(":", 1)[1] for t in tags if t.startswith("base_model:")]
+    facts = {"params": int(total) if total else None,
+             "license": next((t.removeprefix("license:") for t in tags if t.startswith("license:")), None),
+             "japanese": True if "ja" in tags else None,
+             "base_model": base[0] if base else None}
+    return {k: v for k, v in facts.items() if v}
+
+
+def _is_remix(r: dict) -> bool:
+    """他の組織のモデルを元に作り直したもの(自社の前の版が元なら、新しいモデルとして扱う)。"""
+    base = r["facts"].get("base_model", "")
+    return "/" in base and base.split("/")[0].lower() != r["id"].split("/")[0].lower()
+
+
 def _is_derived_hf(model_id: str) -> bool:
     """量子化・変換の再配布や LoRA など、新モデルの公開ではないもの。"""
     author, _, name = model_id.partition("/")
@@ -372,7 +408,7 @@ def parse_hf_models(rows: list[dict], hours: float, min_trending: float | None =
             continue
         out.append({"id": mid, "created": created, "pipeline_tag": str(m.get("pipeline_tag") or ""),
                     "likes": int(m.get("likes") or 0), "downloads": int(m.get("downloads") or 0),
-                    "trending": score})
+                    "trending": score, "facts": _hf_facts(m)})
     return out
 
 
@@ -445,7 +481,9 @@ def clean_readme(text: str, limit: int = HF_README_CHARS) -> str:
 
 def _hf_candidates(rows: list[dict]) -> list[dict]:
     """上限 HF_MAX 件に絞り、README の冒頭を `body` に入れた候補にする(README が取れなければ body は空)。"""
-    rows = sorted(rows, key=lambda r: (-r["likes"], -r["downloads"], -r["created"].timestamp()))[:HF_MAX]
+    rows = sorted(rows, key=lambda r: (-r["likes"], -r["downloads"], -r["created"].timestamp()))
+    remix = [r for r in rows if _is_remix(r)][:HF_REMIX_MAX]
+    rows = ([r for r in rows if not _is_remix(r)][:HF_MAX - len(remix)] + remix)
     out = []
     for r in rows:
         first = r["first_seen"]
@@ -457,6 +495,16 @@ def _hf_candidates(rows: list[dict]) -> list[dict]:
         if r["pipeline_tag"]:
             parts.append(f"種別: {r['pipeline_tag']}")
         parts.append(f"いいね {r['likes']:,}・ダウンロード {r['downloads']:,}")
+        facts = r["facts"]
+        if n := facts.get("params"):
+            parts.append(f"大きさ {n / 1e8:,.0f}億パラメータ" if n >= 1e9 else
+                         f"大きさ {n / 1e8:.1f}億パラメータ" if n >= 1e8 else f"大きさ {n / 1e4:,.0f}万パラメータ")
+        if facts.get("license"):
+            parts.append(f"ライセンス {facts['license']}")
+        if facts.get("japanese"):
+            parts.append("日本語に対応")
+        if facts.get("base_model"):
+            parts.append(f"元のモデル {facts['base_model']}")
         trend = {"source": "hf_models", "id": r["id"], "pipeline_tag": r["pipeline_tag"],
                  "likes": r["likes"], "downloads": r["downloads"]}
         if r["trending"]:
@@ -478,10 +526,11 @@ def _hf_candidates(rows: list[dict]) -> list[dict]:
 def hf_models(hours: float | None = 24) -> list[dict]:
     org_window = max(hours or 0, HF_ORG_FLOOR_H)
     org_urls = [f"{HF_API}?author={urllib.parse.quote(o)}&sort=createdAt&direction=-1&limit={HF_ORG_LIMIT}"
+                f"&{HF_TREND_EXPAND}"
                 for o in HF_ORGS]
     trend_url = (f"{HF_API}?sort=trendingScore&direction=-1&limit={HF_TREND_LIMIT}&{HF_TREND_EXPAND}")
     urls = [trend_url] + org_urls
-    results = _fetch_all(lambda u: _get_json(u, HF_TIMEOUT), urls, HF_WORKERS, HF_BUDGET_S)   # 時間切れの取得は待たない
+    results = _fetch_all(_get_hf, urls, HF_WORKERS, HF_BUDGET_S)   # 時間切れの取得は待たない
     max_age_h = HF_SEEN_MAX_AGE_D * 24
     found: dict[str, dict] = {}
     failed = 0
@@ -507,6 +556,8 @@ def hf_models(hours: float | None = 24) -> list[dict]:
     # 2回目以降に初めて現れた id は今を初出とする。
     seen, existed = _load_seen()
     now = datetime.now(timezone.utc)
+    # 収集を止めていた間に公開された分が全部「今日が初出」になり、本当の新着を押し出すのを防ぐ
+    existed = existed and max(seen.values(), default=now) >= now - timedelta(days=HF_SEEN_STALE_D)
     fresh = []
     for r in found.values():
         first = seen.setdefault(r["id"], now if existed else r["created"])

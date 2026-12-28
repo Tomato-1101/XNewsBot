@@ -94,11 +94,15 @@ X(Twitter) 発ニュースを Claude Code でキュレーションし LINE Bot �
   重要(`big`)=太字／通常(`small`)=細字の2段のみで、**`big` が0件のジャンルを強制的に `big` に上げない**。
   通数が足りない日だけ隣のジャンルを1通にまとめ、それでも入らない分は通常記事を末尾から削って「ほか N 件は省略」。
   ジャンルのニュースは要約を出さず見出し(幅36以内・maxLines 2)＋出典行だけで、タップで詳細(解説・AI解説・評価ボタン)を開く。1回の push は最大5通のまま。
-- **今日のClaude機能**(12-28 追加, `xnewsbot/feature_tip.py`・`ops/feature_tip_prompt.md`・`config/claude_features.toml`、genres.toml の `tip = true`):
-  Claude のアプリの機能を毎日1つ、使い方と「知っておくべき重要度」(1〜10)つきで配信の最後に載せる。全員に出る(選択肢には出さない)。
-  公式の更新履歴(RSS)に利用者が使える新機能があればそれ、無ければ一覧50件から未紹介→紹介日の古い順(1週間以内の再掲なし)。
-  `ops/deliver.sh` が収集の後に裏で作り(Claude sonnet、最大900秒)、`ingest --tip` で入れる。作れない日は一覧の説明だけの短い紹介になり、ニュースは止めない。
+- **今日のTips**(12-28 追加・12-29 に Codex へ拡張, `xnewsbot/feature_tip.py`・`ops/feature_tip_prompt.md`・`config/claude_features.toml`・`config/codex_features.toml`、genres.toml の `tip = true`):
+  Claude か Codex の機能を毎日1つ、使い方と「知っておくべき重要度」(1〜10)つきで配信の最後に載せる。見出しは「今日のClaude Tips」「今日のCodex Tips」。全員に出る(選択肢には出さない)。
+  公式の更新履歴(Claude は RSS、Codex は learn.chatgpt.com のページ→取れなければ GitHub の公開履歴)に使える新機能があればそれ、無ければ一覧75件から未紹介→紹介日の古い順(1週間以内の再掲なし)。
+  Claude の新機能はほぼ毎日出るので、Claude が2日続いたら次は必ず Codex にする(`codex_turn`)。1日1個のまま増やさない(本人の選択)。
+  `ops/deliver.sh` が収集の後に裏で作り(Claude sonnet、最大960秒)、`ingest --tip` で入れる。作れない日は一覧の説明だけの短い紹介になり、ニュースは止めない。
   記録は DB 横の `feature_tips.json`(クラウドは kv)。同じ push に入るので通数は増えない。
+- **オープンモデル**(12-29 追加, key=`オープンモデル`・常時ジャンル): 重みが公開された AI モデルを大小・有名無名を問わず1日5〜10件(3本柱の外)。本人「どんなものでもいいから、いろんなモデルの情報を知りたい」。
+  12-08 に止めた `hf_models`(`xnewsbot/trends.py`)をこの欄だけで再開(実用AI には入れない)。66組織の新着＋急上昇。大きさ・ライセンス・日本語対応・元のモデルも渡す。
+  他の組織のモデルの改造版は候補の6件まで(`HF_REMIX_MAX`)。初出の記録が3日以上古い時は記録なしと同じに扱う(`HF_SEEN_STALE_D`。止めていた間の分が一斉に新着になるのを防ぐ)。
 - AI解説(10-02): LINE の詳細のクイックリプライと Web のボタンから、ヘッドレス `claude --model sonnet`(WebSearch)で記事ごとに作る
   (`xnewsbot/explain.py`、`ops/explain_prompt.md`)。作成後は押した人のトークへ push(1通×人数)。
 - **公開フィード**（11-05 追加, `scripts/publish_feed.py`）: 朝の配信後に全ジャンルを静的ファイルに書き出し、公開リポ
