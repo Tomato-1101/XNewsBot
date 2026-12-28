@@ -1,0 +1,354 @@
+# 「今日のClaude機能」で紹介する機能の一覧(xnewsbot/feature_tip.py が読む)。
+# 公式の更新履歴に新機能が無い日に、まだ紹介していない物を上から順に、全部済んだら一番前に紹介した物から1つ選ぶ。
+# id は紹介した記録の鍵なので変えない。url は公式の説明(記事を書く Claude が最初に読む)。足す時は末尾でなくてもよい。
+# importance(知っておくべき重要度 1〜10)は、紹介文を作れなかった日の短い紹介にだけ使う目安。普段は記事を書く Claude が付ける。
+
+[[feature]]
+id = "projects"
+name = "プロジェクト"
+about = "資料・指示・会話を仕事や科目ごとにまとめ、毎回説明し直さなくて済む"
+url = "https://support.claude.com/en/articles/9517075-what-are-projects"
+importance = 8
+
+[[feature]]
+id = "memory"
+name = "記憶と過去の会話の検索"
+about = "前の会話の内容を覚えさせる・探させる。見直しと消し方も"
+url = "https://support.claude.com/en/articles/11817273-use-claude-s-chat-search-and-memory-to-build-on-previous-context"
+importance = 8
+
+[[feature]]
+id = "artifacts"
+name = "アーティファクト"
+about = "会話の横で作る資料・アプリ・図。作る・直す・見せる"
+url = "https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them"
+importance = 8
+
+[[feature]]
+id = "skills"
+name = "スキル"
+about = "決まった手順を教えて、必要な時に自動で使わせる"
+url = "https://support.claude.com/en/articles/12512180-use-skills-in-claude"
+importance = 7
+
+[[feature]]
+id = "connectors-directory"
+name = "コネクタ・プラグインの一覧"
+about = "Gmail・カレンダー・Notion などの外部サービスとつなぐ入口"
+url = "https://support.claude.com/en/articles/14328846-browse-skills-connectors-and-plugins-in-one-directory"
+importance = 8
+
+[[feature]]
+id = "research"
+name = "リサーチ"
+about = "何十もの情報源を調べて出典つきのレポートにする。普通の検索との使い分け"
+url = "https://support.claude.com/en/articles/11088861-use-research-on-claude"
+importance = 8
+
+[[feature]]
+id = "model-effort"
+name = "モデルと effort（考える深さ）の選び方"
+about = "どのモデルをどの深さで使うか。使用量との兼ね合い"
+url = "https://support.claude.com/en/articles/8664678-change-the-model-effort-and-thinking-settings"
+importance = 8
+
+[[feature]]
+id = "scheduled-tasks"
+name = "定期タスク"
+about = "毎朝・毎週など、決まった時刻に自動で仕事をさせる"
+url = "https://support.claude.com/en/articles/13854387-schedule-recurring-tasks-in-claude-cowork"
+importance = 7
+
+[[feature]]
+id = "cowork"
+name = "Cowork（長い仕事を任せる）"
+about = "目的を伝えて、資料作りやファイル整理を最後まで任せる"
+url = "https://support.claude.com/en/articles/13345190-get-started-with-claude-cowork"
+importance = 8
+
+[[feature]]
+id = "files"
+name = "ファイルの作成と編集"
+about = "Excel・PowerPoint・Word・PDF を会話から作る・直す"
+url = "https://support.claude.com/en/articles/12111783-create-and-edit-files-with-claude"
+importance = 8
+
+[[feature]]
+id = "personalization"
+name = "全体への指示（個人設定）"
+about = "話し方や前提を一度書けば、全部の会話に効く"
+url = "https://support.claude.com/en/articles/10185728-use-claude-s-personalization-features"
+importance = 7
+
+[[feature]]
+id = "chrome"
+name = "Claude in Chrome"
+about = "ブラウザの中でページを読み、クリックや入力を代わりにさせる"
+url = "https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome"
+importance = 7
+
+[[feature]]
+id = "code-memory"
+name = "Claude Code の CLAUDE.md と自動の記憶"
+about = "プロジェクトの決まりを毎回読ませる仕組みと、書き方のコツ"
+url = "https://code.claude.com/docs/en/memory"
+importance = 8
+
+[[feature]]
+id = "voice-mode"
+name = "音声モード"
+about = "声で会話する。使える場面と設定"
+url = "https://support.claude.com/en/articles/11101966-use-voice-mode"
+importance = 6
+
+[[feature]]
+id = "web-search"
+name = "ウェブ検索"
+about = "最新の情報を調べて答えさせる。オンにする場所と頼み方"
+url = "https://support.claude.com/en/articles/10684626-enable-and-use-web-search"
+importance = 8
+
+[[feature]]
+id = "claude-docs"
+name = "Claude Docs"
+about = "Claude と一緒に書いて、人と共有・コメントできる文書"
+url = "https://support.claude.com/en/articles/16923645-get-started-with-claude-docs"
+importance = 6
+
+[[feature]]
+id = "code-permission-modes"
+name = "Claude Code の許可モードと計画モード"
+about = "どこまで自動で進めさせるかを切り替える。先に計画だけ出させる"
+url = "https://code.claude.com/docs/en/permission-modes"
+importance = 8
+
+[[feature]]
+id = "computer-use"
+name = "コンピュータ操作"
+about = "画面を見せて、パソコンのアプリを代わりに操作させる"
+url = "https://support.claude.com/en/articles/14128542-let-claude-use-your-computer-in-cowork"
+importance = 6
+
+[[feature]]
+id = "claude-design"
+name = "Claude Design"
+about = "デザインや試作画面を会話で作る"
+url = "https://support.claude.com/en/articles/14604416-get-started-with-claude-design"
+importance = 6
+
+[[feature]]
+id = "custom-skills"
+name = "自分用スキルの作り方"
+about = "自分の手順をスキルにする方法と、書く時のコツ"
+url = "https://support.claude.com/en/articles/12512198-how-to-create-custom-skills"
+importance = 6
+
+[[feature]]
+id = "incognito"
+name = "シークレットチャット"
+about = "履歴にも記憶にも残さずに聞く"
+url = "https://support.claude.com/en/articles/12260368-use-incognito-chats"
+importance = 5
+
+[[feature]]
+id = "code-remote-control"
+name = "Claude Code のリモートコントロール"
+about = "パソコンで動く作業を、スマホや別の端末から続ける"
+url = "https://code.claude.com/docs/en/remote-control"
+importance = 7
+
+[[feature]]
+id = "claude-sheets"
+name = "Claude Sheets"
+about = "Claude と一緒に表を作って計算・分析する"
+url = "https://support.claude.com/en/articles/18324300-get-started-with-claude-sheets"
+importance = 6
+
+[[feature]]
+id = "duet"
+name = "Claude Duet"
+about = "頼む前に自分から仕事を拾って進めるエージェント"
+url = "https://support.claude.com/en/articles/17631495-get-started-with-claude-duet"
+importance = 6
+
+[[feature]]
+id = "code-subagents"
+name = "Claude Code のサブエージェント"
+about = "調べ物などを別の Claude に任せて、本体の文脈を節約する"
+url = "https://code.claude.com/docs/en/sub-agents"
+importance = 6
+
+[[feature]]
+id = "share-artifacts"
+name = "アーティファクトの共有"
+about = "作った物をリンクで人に見せる。公開範囲の注意"
+url = "https://support.claude.com/en/articles/9547008-share-artifacts"
+importance = 6
+
+[[feature]]
+id = "cloud-browser"
+name = "クラウドブラウザ"
+about = "自分のパソコンを使わずに、Claude にサイトを操作させる"
+url = "https://support.claude.com/en/articles/18442783-use-the-cloud-browser-in-claude"
+importance = 5
+
+[[feature]]
+id = "upload-files"
+name = "ファイルや画像を読ませる"
+about = "PDF・写真・表を渡して読ませる。大きさの上限とコツ"
+url = "https://support.claude.com/en/articles/8241126-upload-files-to-claude"
+importance = 8
+
+[[feature]]
+id = "code-cloud"
+name = "クラウドの Claude Code"
+about = "パソコンを閉じても開発の作業が進む"
+url = "https://code.claude.com/docs/en/claude-code-on-the-web"
+importance = 7
+
+[[feature]]
+id = "visuals"
+name = "会話の中の図・グラフ"
+about = "説明を図や触れるグラフで出させる"
+url = "https://support.claude.com/en/articles/13979539-custom-visuals-in-chat-and-cowork"
+importance = 6
+
+[[feature]]
+id = "live-artifacts"
+name = "ライブアーティファクト"
+about = "開くたびに最新のデータで更新される画面を作る"
+url = "https://support.claude.com/en/articles/14729249-use-live-artifacts-in-claude-cowork"
+importance = 5
+
+[[feature]]
+id = "quick-entry"
+name = "クイック入力（Mac）"
+about = "どのアプリを使っていても、すぐ Claude に聞ける"
+url = "https://support.claude.com/en/articles/12626668-use-quick-entry-with-claude-desktop-on-mac"
+importance = 5
+
+[[feature]]
+id = "code-hooks"
+name = "Claude Code のフック"
+about = "決まったタイミングで自動の処理を必ず走らせる"
+url = "https://code.claude.com/docs/en/hooks-guide"
+importance = 5
+
+[[feature]]
+id = "google-workspace"
+name = "Google ドキュメント・スプレッドシートの中の Claude"
+about = "Google の資料の中で直接書かせる・直させる"
+url = "https://support.claude.com/en/articles/16951679-use-claude-in-google-docs-sheets-and-slides"
+importance = 6
+
+[[feature]]
+id = "live-translation"
+name = "ライブ翻訳"
+about = "目の前の会話を、その場で声で通訳させる"
+url = "https://support.claude.com/en/articles/19080023-use-live-translation"
+importance = 5
+
+[[feature]]
+id = "claude-data"
+name = "Claude Data"
+about = "データをつないで質問し、グラフや集計にする"
+url = "https://support.claude.com/en/articles/17454700-get-started-with-claude-data"
+importance = 5
+
+[[feature]]
+id = "code-checkpoints"
+name = "Claude Code の巻き戻し（チェックポイント）"
+about = "変更や会話を前の状態に戻す"
+url = "https://code.claude.com/docs/en/checkpointing"
+importance = 7
+
+[[feature]]
+id = "ios-shortcuts"
+name = "iPhone のショートカット・ウィジェット"
+about = "ホーム画面やショートカットから Claude を呼ぶ"
+url = "https://support.claude.com/en/articles/10263469-use-claude-app-intents-shortcuts-and-widgets-on-ios"
+importance = 4
+
+[[feature]]
+id = "artifact-app"
+name = "アーティファクトをアプリとして入れる"
+about = "作った物をパソコンやスマホのアプリのように開く"
+url = "https://support.claude.com/en/articles/18516354-install-an-artifact-as-an-app"
+importance = 4
+
+[[feature]]
+id = "import-memory"
+name = "記憶の取り込みと書き出し"
+about = "ほかの AI で覚えさせた内容を Claude に移す"
+url = "https://support.claude.com/en/articles/12123587-import-and-export-your-memory-from-claude"
+importance = 4
+
+[[feature]]
+id = "whiteboards"
+name = "Claude Whiteboards"
+about = "考えを図にして並べる白板を、Claude と一緒に使う"
+url = "https://support.claude.com/en/articles/18324319-get-started-with-claude-whiteboards"
+importance = 4
+
+[[feature]]
+id = "code-scheduled"
+name = "Claude Code の定期実行"
+about = "開発の作業を時刻や GitHub の動きに合わせて自動で走らせる"
+url = "https://code.claude.com/docs/en/routines"
+importance = 5
+
+[[feature]]
+id = "ios-apps"
+name = "iPhone のアプリとの連携"
+about = "カレンダー・リマインダー・地図などを Claude から使う"
+url = "https://support.claude.com/en/articles/11869619-use-claude-with-ios-apps"
+importance = 5
+
+[[feature]]
+id = "project-rag"
+name = "プロジェクトに大量の資料を入れる"
+about = "資料が多い時に、必要な所だけ探して読む仕組み"
+url = "https://support.claude.com/en/articles/11473015-retrieval-augmented-generation-rag-for-projects"
+importance = 4
+
+[[feature]]
+id = "share-chats"
+name = "会話の共有"
+about = "会話をリンクで見せる・取り消す。相手に見える範囲"
+url = "https://support.claude.com/en/articles/10593882-share-and-unshare-chats"
+importance = 4
+
+[[feature]]
+id = "code-worktrees"
+name = "Claude Code の並行作業（worktree）"
+about = "同じコードで複数の作業を、混ざらないように同時に進める"
+url = "https://code.claude.com/docs/en/worktrees"
+importance = 5
+
+[[feature]]
+id = "quick-write"
+name = "クイックライト"
+about = "パソコンのどこでも、話した内容を文章にして入れる"
+url = "https://support.claude.com/en/articles/18981055-use-quick-write-in-claude-desktop"
+importance = 5
+
+[[feature]]
+id = "3d-builds"
+name = "Claude 3D Builds"
+about = "言葉で伝えた物を、作れる 3D の形にする"
+url = "https://support.claude.com/en/articles/19151300-get-started-with-claude-3d-builds"
+importance = 3
+
+[[feature]]
+id = "explore-artifacts"
+name = "みんなのアーティファクトを探す（Explore）"
+about = "ほかの人が作った物を見つけて、自分用に作り変える"
+url = "https://support.claude.com/en/articles/18944521-use-explore-to-find-and-make-your-own-artifacts"
+importance = 3
+
+[[feature]]
+id = "break-reminders"
+name = "休憩の知らせと静かな時間"
+about = "使いすぎを防ぐ設定"
+url = "https://support.claude.com/en/articles/15672868-set-break-reminders-and-quiet-hours"
+importance = 3

@@ -203,8 +203,8 @@ def test_heading_same_without_greeting_and_evening_word():
 
 
 def test_points_order_big_by_score_then_small():
-    """常時ジャンルが無い(2026-10-02 に特大を廃止)ので、big を score 降順 → small を score 降順。"""
-    assert lc.ALWAYS_KEYS == []
+    """要点に入る常時ジャンルは無いので、big を score 降順 → small を score 降順。"""
+    assert lc.ALWAYS_KEYS == ["Claudeの機能"]  # 要点には入れない(test_feature_tip.py)
     grouped = {
         "AI": [_big("AI", 0, score=70, title="AI大"), _small(1, "AI", score=90)],
         "株": [_big("株", 0, score=85, title="株大"), _small(1, "株", score=60)],

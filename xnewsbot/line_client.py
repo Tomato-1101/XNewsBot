@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 from . import xclient
 from .feedback import title_hash
-from .genres import (ALWAYS_KEYS, GENRES, PRIVATE_KEYS, SELECTABLE_KEYS, canonical_genre,
+from .genres import (ALWAYS_KEYS, GENRES, PRIVATE_KEYS, SELECTABLE_KEYS, TIP_KEYS, canonical_genre,
                      empty_note, resolve_enabled_genres)
 from .models import SLOT_LABEL, NewsItem, Subscriber
 
@@ -119,7 +119,7 @@ def settings_summary_text(sub: Subscriber) -> str:
 # 廃止したジャンル(特大など)の過去記事は OTHER_COLOR で出す。
 GENRE_COLORS = {"AI": "#4F46E5", "株": "#0F766E", "テクノロジー": "#0369A1",
                 "暗号資産": "#B45309", "ロボティクス": "#6D28D9", "競合": "#BE123C",
-                "ミーム": "#A21CAF", "スタートアップ": "#B45309", "健康": "#15803D"}
+                "ミーム": "#A21CAF", "スタートアップ": "#B45309", "健康": "#15803D", "Claudeの機能": "#B4532A"}
 OTHER_COLOR = "#475569"   # 上記以外のジャンル
 TITLE_COLOR = "#111111"
 TEXT_COLOR = "#222222"
@@ -132,7 +132,8 @@ DOWN_COLOR = "#1565C0"
 SURPRISE_UP_COLOR = "#15803D"
 SURPRISE_DOWN_COLOR = "#B91C1C"
 POINTS_MAX = 5
-POINTS_EXCLUDE = set(PRIVATE_KEYS)  # 今日の要点に入れないジャンル(genres.toml の private=true。競合など)
+# 今日の要点に入れないジャンル(genres.toml の private=true=競合など、tip=true=今日のClaude機能)
+POINTS_EXCLUDE = set(PRIVATE_KEYS) | set(TIP_KEYS)
 SCHEDULE_MAX = 12        # 今日の予定の最大行数
 # 注目決算・決算サプライズの1国あたりの最大行数(マーケットのカードを PC で縦に長くしすぎないため)
 EARNINGS_MAX_PER_COUNTRY = 8
@@ -724,6 +725,18 @@ def _normal_row(item: NewsItem, action: dict, now: datetime) -> dict:
     return _title_row(item, action, now, {"size": "sm", "color": TEXT_COLOR}, margin="md")
 
 
+def _tip_row(item: NewsItem, action: dict) -> dict:
+    """今日のClaude機能の1件。1日1件だけなので、見出しに加えて重要度と要約も一覧に出す(使い方はタップで)。"""
+    return {"type": "box", "layout": "vertical", "action": action, "margin": "md", "contents": [
+        {"type": "text", "text": item.title, "size": "sm", "weight": "bold", "color": TITLE_COLOR, "wrap": True},
+        {"type": "text", "text": f"知っておくべき重要度 {(item.score or 0) // 10}/10", "size": "xs", "weight": "bold",
+         "color": _genre_color(item.genre), "margin": "sm"},
+        {"type": "text", "text": item.summary or item.title, "size": "xs", "color": TEXT_COLOR, "wrap": True,
+         "margin": "sm"},
+        {"type": "text", "text": "タップで使い方を見る", "size": "xxs", "color": META_COLOR, "margin": "sm"},
+    ]}
+
+
 def _split_main_others(grouped: dict[str, list[NewsItem]]
                        ) -> tuple[dict[str, list[NewsItem]], dict[str, list[NewsItem]]]:
     """grouped を「主なニュース」(big)と「ほかのニュース」(small)に分ける。ジャンル順は grouped のまま、
@@ -782,6 +795,8 @@ def _genre_pages(genre: str, units: list[tuple[str, NewsItem]], total: int, dige
     first_room: 1枚目を前のジャンルと同じ通の残り(バイト)に入れるときの空き。2枚目以降は1通分。"""
     builders = {"big": lambda it, a: _big_row(it, a, now),
                 "normal": lambda it, a: _normal_row(it, a, now)}
+    if genre in TIP_KEYS:
+        builders = dict.fromkeys(builders, _tip_row)
     if not units:
         return []
 
@@ -1036,7 +1051,7 @@ def digest_specs(
     slot_word = "夜" if slot == "evening" else "朝"
     heading = f"{d.month}月{d.day}日({_WEEKDAYS[d.weekday()]}) {slot_word}のニュース"
     points = _pick_points(grouped)
-    alt = f"{slot_word}のニュース｜{points[0].title}" + (f" ほか{total - 1}件" if total > 1 else "")
+    alt = f"{slot_word}のニュース｜{(points or next(filter(None, grouped.values())))[0].title}" + (f" ほか{total - 1}件" if total > 1 else "")
     market_card = _market_bubble(market, schedule, now)
 
     summary = _summary_bubble(points, heading, total, digest_date, slot, market_card is not None,

@@ -82,12 +82,14 @@ def test_missing_genres(session):
 
 def test_missing_for_delivery_includes_always_genres(session, monkeypatch):
     """揃い判定は購読ジャンル+常時ジャンルで行う(常時ジャンルが欠けたまま配信しない)。
-    2026-10-02 に特大を廃止して常時ジャンルは無いので、今は購読分だけで揃う。"""
+    今の常時ジャンルは「Claudeの機能」だけ。作れなかった日も空で取り込むので揃う。"""
     from xnewsbot import genres
 
     sub = _onboarded()
     digest.ingest_curated(session, "AI", D, "morning", [], [])
-    assert genres.ALWAYS_KEYS == []
+    assert genres.ALWAYS_KEYS == ["Claudeの機能"]
+    assert scheduler.missing_for_delivery(session, sub, D, "morning") == ["Claudeの機能"]
+    digest.ingest_curated(session, "Claudeの機能", D, "morning", [], [])
     assert scheduler.missing_for_delivery(session, sub, D, "morning") == []
     # 常時ジャンル(selectable=false)をまた置いた場合: それが未完成ならまだ配信しない
     monkeypatch.setattr(genres, "ALWAYS_KEYS", ["テクノロジー"])

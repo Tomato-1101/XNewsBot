@@ -198,9 +198,9 @@ def test_state_files_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv("XNEWS_FEED_DIR", str(feed))
     con = sqlite3.connect(db)
     con.execute(d1.KV_DDL)
-    con.executemany("INSERT INTO kv VALUES (?, ?, 't0')", [("watch_state", '{"a":1}'), ("publish_state", '{"p":1}'),
+    con.executemany("INSERT INTO kv VALUES (?, ?, 't0')", [("watch_state", '{"a":1}'), ("feature_tips", '{"date":"d"}'), ("publish_state", '{"p":1}'),
                                                            ("mock_specs", "[]")])
-    assert sorted(d1.write_state_files(con, db)) == ["publish_state", "watch_state"]
+    assert sorted(d1.write_state_files(con, db)) == ["feature_tips", "publish_state", "watch_state"]
     assert (db.parent / "watch_state.json").read_text() == '{"a":1}'
     assert (feed.parent / "publish_state.json").read_text() == '{"p":1}'
     assert not (db.parent / "seen_models.json").exists()

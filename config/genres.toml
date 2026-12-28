@@ -32,7 +32,7 @@
 #               ※いいね下限を満たさなくても表示回数が多い速報は採用します(config の collect_min_views_floor)。
 # - min_faves_en: 任意。英語クエリの最低いいね数(省略時は max(min_faves, 500))。
 # - selectable: 任意(既定 true)。false にするとオンボーディングの選択肢に出さず、
-#               全員に常時収集・常時配信する「常時ジャンル」になる(現在は該当なし)。
+#               全員に常時収集・常時配信する「常時ジャンル」になる(現在は「Claudeの機能」)。
 # - watch     : 任意(既定 false)。true にすると keywords・feeds 等を使わず、管理画面の「監視アカウント」に
 #               登録した X アカウントの全投稿(前回の取り込みから今回まで。引用・自分のスレッドの続きを含み、
 #               リポストと他人への返信は除く)を集める。
@@ -44,6 +44,8 @@
 # - empty_note: 任意。その日のニュースが0件のとき、1通目に「ジャンル名 + この文」を1行出す。
 # - context_file: 任意。XNEWS_PRIVATE_DIR の中のファイル名。中身をキュレーションに参考情報として渡す。
 #   ※XNEWS_PRIVATE_DIR に genres.toml があれば、同じ key のジャンルに語・アカウント・feeds 等を足す(公開しない設定用)。
+# - tip       : 任意(既定 false)。true のジャンルはニュースを集めず、「今日のClaude機能」を1件だけ載せる
+#               (xnewsbot/feature_tip.py。紹介する機能の一覧は config/claude_features.toml)。今日の要点には入れない。
 # - note      : 任意のメモ(動作には影響しません)。
 # - lang      : 廃止(2026-10-01)。互換のため書いても無視されます。
 #
@@ -285,6 +287,12 @@ key = "監視アカウント"
 label = "監視アカウント"
 watch = true
 note = "管理画面で登録した X アカウント(例: @ClaudeDevs)の、前回の取り込みから今回までの全投稿。要約はキュレーションが行う。"
+
+[[genre]]
+key = "Claudeの機能"
+selectable = false
+tip = true
+note = "Claude のアプリの機能を毎朝1つ紹介する(2026-12-29 追加)。更新履歴に新機能があればそれ、無ければ config/claude_features.toml から順に。最後の通に出るよう一番後ろに置く。"
 
 # ---- 停止・統合済みジャンル(過去記事の表示・設定互換のため定義を残し enabled = false にする) ----
 
