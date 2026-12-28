@@ -23,7 +23,7 @@ from . import digest
 from . import line_client as lc
 from .config import Settings, get_settings
 from .db import get_session
-from .genres import display_genres, resolve_enabled_genres
+from .genres import ENABLED_KEYS, TIP_KEYS, display_genres, resolve_enabled_genres
 from .models import SLOTS, Subscriber
 
 # 「今すぐ配信」で起動するリアルタイム配信スクリプト(収集→Claudeキュレーション→送信)
@@ -46,7 +46,7 @@ def slot_for_now(now_local: datetime) -> str:
 
 def missing_for_delivery(session: Session, sub: Subscriber, local_date, slot: str) -> list[str]:
     """配信前の揃い判定。実際に配信するのは購読ジャンル+常時ジャンル(selectable=false。
-    2026-10-02 に特大を廃止して現在は無し)なので、判定も同じ集合で行う
+    現在は「Claudeの機能」だけ)なので、判定も同じ集合で行う
     (購読分だけ見ると常時ジャンルが欠けたまま配信されてしまう)。"""
     return digest.missing_genres(session, display_genres(sub.enabled_genres), local_date, slot)
 
@@ -73,6 +73,12 @@ def due_subscribers(session: Session, now_provider=_now_in) -> list[tuple[Subscr
             if is_due(s, now_local, slot):
                 out.append((s, slot))
     return out
+
+
+def has_any_news(session: Session, local_date: date, slot: str) -> bool:
+    """当日・当スロットのニュースがどれかのジャンルに1件でもあるか(今日のClaude機能は数えない)。無ければ収集の失敗とみなす。"""
+    keys = [g for g in ENABLED_KEYS if g not in TIP_KEYS]
+    return any(digest.assemble_for_genres(session, keys, local_date, slot).values())
 
 
 def deliver_to_subscriber(
@@ -102,6 +108,9 @@ def deliver_to_subscriber(
         session, display_genres(sub.enabled_genres), local_date, slot
     )
     if skip_if_empty and not any(grouped.values()):
+        return []
+    # 収集に失敗した日に、今日のClaude機能だけを送って「配信済み」にしない
+    if skip_if_empty and not has_any_news(session, local_date, slot):
         return []
     # 今日のダイジェストはあるが0件だったジャンル(empty_note のあるものは1通目に「新しい動きなし」等を1行出す)
     empty_genres = [g for g, items in grouped.items()

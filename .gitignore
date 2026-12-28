@@ -10,3 +10,4 @@ xnewsbot.db-wal
 xnewsbot.db-shm
 seen_models.json
 watch_state.json
+feature_tips.json

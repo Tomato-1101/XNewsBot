@@ -256,6 +256,9 @@ def run_claude(prompt: str, timeout: int = TIMEOUT) -> str:
         except subprocess.TimeoutExpired:
             _kill(proc)
             raise ExplainError(f"時間切れ({timeout}秒)") from None
+        except BaseException:  # 外から止められた時。別グループの claude を残さない
+            _kill(proc)
+            raise
         if proc.returncode != 0:
             tail = ((err or "") + (out or "")).strip()[-300:]
             raise ExplainError(f"claude が異常終了しました(exit={proc.returncode}) {tail}".strip())

@@ -145,6 +145,8 @@ $reason}
     fi
   fi
   [ "$OWN_LOCK" = 1 ] && rm -rf "$LOCK_DIR"
+  # 裏の紹介文作り。timeout は子に止める合図を渡すので、包んでいるシェルより先に止める
+  [ -n "${TIP_PID:-}" ] && { pkill -P "$TIP_PID"; kill "$TIP_PID"; } 2>/dev/null
   [ -n "${CLAUDE_CWD:-}" ] && rm -rf "$CLAUDE_CWD"
   [ -n "${CLAUDE_OUT:-}" ] && rm -f "$CLAUDE_OUT"
   [ -n "${REASON_FILE:-}" ] && rm -f "$REASON_FILE"
@@ -264,6 +266,13 @@ elif [ "$COLLECT_RC" -eq 65 ]; then
 elif [ "$COLLECT_RC" -ne 0 ]; then
   log "collect に失敗 (exit=$COLLECT_RC)"; exit 1
 fi
+
+# 1.5) 「今日のClaude機能」の紹介文を、記事選びと並行して裏で作る(取り込みの前に待ち合わせる)。
+# 付随の1件なので、失敗してもニュースの配信は止めない(紹介文を作れない日は短い紹介になる)。
+TIP="${RAW%_raw.json}_tip.json"
+rm -f "$TIP"
+run_with_timeout 900 "$PY" scripts/feature_tip.py --raw "$RAW" --out "$TIP" >> "$LOG" 2>&1 &
+TIP_PID=$!
 
 # 2) キュレーション(ヘッドレス Claude Code, Read/Write のみ)
 # raw が大きいと1セッションでは読み終えた時点で文脈があふれ自動圧縮が走り、品質が落ちる(489KB で実測)。
@@ -421,7 +430,10 @@ fi
 
 # 3) 取り込み(slot は raw から自動)
 LAST_FAIL="ニュースのDB取り込み失敗"
-if ! "$PY" scripts/pipeline.py ingest --raw "$RAW" --curated "$CUR" >> "$LOG" 2>&1; then
+wait "$TIP_PID" || log "今日のClaude機能を作れず、紹介なしで配信(終了コード $?)"
+TIP_PID=""
+TIP_OPT=""; [ -s "$TIP" ] && TIP_OPT="--tip $TIP"   # パスに空白は入らない(DATE_OPT と同じ理由で文字列展開)
+if ! "$PY" scripts/pipeline.py ingest --raw "$RAW" --curated "$CUR" $TIP_OPT >> "$LOG" 2>&1; then
   log "ingest に失敗"; exit 1
 fi
 

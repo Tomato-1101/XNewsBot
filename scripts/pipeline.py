@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlmodel import select  # noqa: E402
 
 from xnewsbot import digest, newsfeeds, xclient  # noqa: E402
-from xnewsbot import articles, feedback, market, schedule, trends, watch  # noqa: E402
+from xnewsbot import articles, feature_tip, feedback, market, schedule, trends, watch  # noqa: E402
 from xnewsbot import line_client as lc  # noqa: E402
 from xnewsbot.config import get_settings  # noqa: E402
 from xnewsbot.curator import parse_curated  # noqa: E402
@@ -44,10 +44,10 @@ from xnewsbot.genres import (ALWAYS_KEYS, ENABLED_KEYS, GENRE_KEYS, is_valid_gen
                              keywords, merged_sources, resolve_enabled_genres)
 from xnewsbot.genres import (feeds, gn_queries_en, gn_queries_ja, keywords_en, news_max,  # noqa: E402
                              trend_sources, x_queries)
-from xnewsbot.genres import context_text, dedupe_days, display_genres, is_recap_day  # noqa: E402
+from xnewsbot.genres import TIP_KEYS, context_text, dedupe_days, display_genres, is_recap_day  # noqa: E402
 from xnewsbot.models import SLOTS, Subscriber  # noqa: E402
 from xnewsbot.models import DeliveryAlert, GenreDigest, NewsItem  # noqa: E402
-from xnewsbot.scheduler import deliver_to_subscriber, slot_for_now  # noqa: E402
+from xnewsbot.scheduler import deliver_to_subscriber, has_any_news, slot_for_now  # noqa: E402
 
 
 # collect の「対象ジャンルなし(購読者未登録)」を本物の失敗と区別するための exit code。
@@ -605,9 +605,10 @@ def _user_genres(settings, line_user_id: str) -> list[str]:
 
 
 def _with_always(genres: list[str]) -> list[str]:
-    """常時ジャンル(genres.toml の selectable=false。現在は該当なし)を必ず含めた表示順のリストにする。"""
+    """常時ジャンル(genres.toml の selectable=false)を必ず含めた、収集するジャンルの表示順のリストにする。
+    「今日のClaude機能」(tip=true)は集める物が無いので入れない(scripts/feature_tip.py が別に作る)。"""
     chosen = set(genres) | set(ALWAYS_KEYS)
-    return [g for g in ENABLED_KEYS if g in chosen]
+    return [g for g in ENABLED_KEYS if g in chosen and g not in TIP_KEYS]
 
 
 def cmd_collect(args) -> None:
@@ -771,6 +772,15 @@ def cmd_ingest(args) -> None:
 
     # 全ジャンルの解析を DB 更新の前に済ませる(途中のジャンルで落ちて、前のジャンルだけ書き換わるのを防ぐ)
     parsed = {genre: parse_curated(cur_genres.get(genre, [])) for genre in raw["genres"]}
+    # 今日のClaude機能。作れなかった日は空で取り込む(常時ジャンルなので、行が無いと揃い判定が「未完」になる)
+    tip, tip_items, tip_sources = None, [], []
+    if getattr(args, "tip", None):
+        try:
+            tip = json.loads(Path(args.tip).read_text(encoding="utf-8"))
+            tip_items, tip_sources = feature_tip.as_curated(tip, "")
+        except Exception as e:  # 紹介の不具合でニュースを止めない
+            print(f"  Claude機能: 紹介を読めず、なしで続行 ({e!r})", file=sys.stderr)
+            tip = None
     # 配信前レビュー(scripts/review_digest.py)が全件外したジャンル。収集失敗の空とは違い「空で確定」
     emptied = set(curated.get("review_emptied") or [])
 
@@ -791,12 +801,20 @@ def cmd_ingest(args) -> None:
             else:
                 note = ""
             print(f"  {genre}: {len(stored)} 件 (大{n_big}){note}", file=sys.stderr)
+        for genre in TIP_KEYS:
+            digest.ingest_curated(session, genre, local_date, slot, parse_curated(tip_items), tip_sources, commit=False)
+            print(f"  {genre}: {tip['title'] if tip else '今日の紹介なし'}", file=sys.stderr)
         session.commit()  # 全ジャンルを1トランザクションで確定する
         digest.save_market(session, local_date, slot, raw.get("market") or [])
         digest.save_x_usage(session, local_date, slot, raw.get("x_usage"))
         # 決算サプライズも予定と同じ表に入れる(表示側は kind で描き分ける)
         digest.save_schedule(session, local_date, slot,
                              (raw.get("schedule") or []) + (raw.get("earnings_surprises") or []))
+    if tip:
+        try:
+            feature_tip.save_state(tip, local_date)
+        except Exception as e:  # 記録できなくても配信は続ける(翌日に同じ機能が出うるだけ)
+            print(f"  Claude機能: 紹介の記録を保存できず続行 ({e})", file=sys.stderr)
     if curated.get("curation_route") != "original":
         _advance_watch_state(raw, cur_genres, local_date)
     print(f"ingest 完了 ({local_date} / {slot}, 市況 {len(raw.get('market') or [])} 件, "
@@ -917,7 +935,7 @@ def _nothing_new(session, sub: Subscriber, slot: str, day: date) -> bool:
     その回のどのジャンルにも記事が無いときは収集の失敗とみなして False(次回に委ねる)。"""
     genres = display_genres(sub.enabled_genres)
     return (not digest.missing_genres(session, genres, day, slot)
-            and any(digest.assemble_for_genres(session, ENABLED_KEYS, day, slot).values()))
+            and has_any_news(session, day, slot))
 
 
 def cmd_push(args) -> None:
@@ -1089,6 +1107,7 @@ def main() -> None:
     pi = sub.add_parser("ingest", help="キュレーション結果(curated)を DB に取り込む")
     pi.add_argument("--raw", required=True, help="collect が出した raw JSON")
     pi.add_argument("--curated", required=True, help="Claude Code が書いた curated JSON")
+    pi.add_argument("--tip", help="今日のClaude機能の JSON(scripts/feature_tip.py が書いた物)")
     pi.add_argument("--date", help="YYYY-MM-DD(省略時は raw の date)")
     pi.add_argument("--slot", choices=SLOTS, help="省略時は raw の slot")
 

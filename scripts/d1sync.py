@@ -5,7 +5,7 @@
     DB_PATH=/tmp/x/xnewsbot.db python scripts/d1sync.py push   pull 直後との差分だけ D1 に戻す
 
 - pull は `wrangler d1 export` の SQL をそのまま流し込み、取得直後の写し(<DB_PATH>.base)を残す。
-  kv の watch_state / seen_models / publish_state は、Python が読む場所へファイルとして書き出す。
+  kv の watch_state / seen_models / feature_tips / publish_state は、Python が読む場所へファイルとして書き出す。
 - push が書くのは「Actions だけが書く」表・列だけ(FULL_TABLES / COLUMN_TABLES)。Worker が書く表・列は
   SQL に一切出さない。例外は外部キーの都合の1つだけ: 消える記事(newsitem)を指す newsexplanation の行は
   一緒に消す(D1 は外部キーを強制するので、残すと記事を消せず配信の取り込み直しが丸ごと失敗する)。
@@ -53,7 +53,8 @@ def state_files(db: Path) -> dict[str, Path]:
     d = db.resolve().parent
     files = {"watch_state": d / "watch_state.json", "seen_models": d / "seen_models.json",
              # Mac(scripts/push_jp_schedule.py)が書く日本の決算。クラウドは読むだけ(中身が同じなら push しない)
-             "jp_schedule": d / "jp_schedule.json"}
+             "jp_schedule": d / "jp_schedule.json",
+             "feature_tips": d / "feature_tips.json"}
     # 公開フィードは XNEWS_FEED_DIR を明示したときだけ扱う(未設定だと Mac の本番の publish_state.json を指すため)
     feed = os.environ.get("XNEWS_FEED_DIR")
     if feed:
