@@ -425,3 +425,10 @@ def test_format_detail_lines_truncates_long_reason_to_80_chars():
         'merged': [],
     })
     assert lines == [f'  レビュー除外 [AI]: 見出し（理由: {"あ" * 80}）']
+
+
+def test_open_model_merge_allows_longer_summary():
+    cur = {'genres': {'オープンモデル': [item('m', 'small', 50, ['オープンモデル'])]}}
+    merge = {'into': 'オープンモデル/0', 'from': [], 'detail': ''}
+    assert rd._merge_error(cur, {**merge, 'summary': 'あ' * 200}) is None
+    assert rd._merge_error(cur, {**merge, 'summary': 'あ' * 201}) == 'small の要約が200字超'

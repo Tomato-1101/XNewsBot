@@ -28,6 +28,7 @@ from xnewsbot.genres import is_private, is_public_pillar  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = 900          # 15分。deliver.sh の LOCK_STALE_SEC はこの分を見込んでいる
 MAX_DROP_RATIO = 0.6   # これを超えて外そうとしたら Codex の故障とみなす
+SMALL_SUMMARY_MAX_BY_GENRE = {"オープンモデル": 200}  # 同じファイルのオープンモデルの決まり
 SMALL_SUMMARY_MAX = 100  # curate_prompt.md「書き方」: small の summary は100字以内
 REASON_LOG_MAX = 80    # 配信ログに出す除外理由の最大文字数
 
@@ -177,8 +178,9 @@ def _merge_error(curated: dict, m: dict) -> str | None:
     (from だけ消えて、統合した記事の事実が親に入らないまま落ちるのを防ぐ)。"""
     small = _item(curated, m["into"]).get("importance") != "big"
     summary, detail = m.get("summary"), m.get("detail")
-    if small and isinstance(summary, str) and len(summary.strip()) > SMALL_SUMMARY_MAX:
-        return f"small の要約が{SMALL_SUMMARY_MAX}字超"
+    limit = SMALL_SUMMARY_MAX_BY_GENRE.get(_ref(curated, m["into"])[0], SMALL_SUMMARY_MAX)
+    if small and isinstance(summary, str) and len(summary.strip()) > limit:
+        return f"small の要約が{limit}字超"
     if small and isinstance(detail, str) and detail.strip():
         return "small に detail を書いた（詳細は big だけ）"
     return None

@@ -172,7 +172,7 @@ def test_hf_models_survives_partial_failure_and_raises_when_all_fail(monkeypatch
 
 
 def test_hf_orgs_cover_requested_list():
-    assert len(trends.HF_ORGS) == len(set(trends.HF_ORGS)) == 43
+    assert len(trends.HF_ORGS) == len(set(trends.HF_ORGS)) == 66
     assert {"Qwen", "SakanaAI", "CohereLabs", "llm-jp", "black-forest-labs"} <= set(trends.HF_ORGS)
 
 
@@ -297,10 +297,10 @@ def test_seen_first_run_uses_created_at_and_writes_state(monkeypatch, tmp_path):
 
 
 def test_seen_second_run_treats_newly_visible_old_repo_as_new(monkeypatch, tmp_path):
-    _hf_org(monkeypatch, [_hf("Qwen/old-viral", 100, downloads=50)])
+    _hf_org(monkeypatch, [_hf("Qwen/old-viral", 60, downloads=50)])
     assert trends.hf_models(24) == []                                # 初回: createdAt 基準で古い
     # 2回目: 非公開で作っておいたモデルが公開されて一覧に初登場(createdAt は10日前のまま)
-    _hf_org(monkeypatch, [_hf("Qwen/old-viral", 100, downloads=50), _hf("Qwen/secret", 240, downloads=3, likes=2)])
+    _hf_org(monkeypatch, [_hf("Qwen/old-viral", 60, downloads=50), _hf("Qwen/secret", 240, downloads=3, likes=2)])
     out = trends.hf_models(24)
     assert [c["trend"]["id"] for c in out] == ["Qwen/secret"]        # old-viral は初回記録のまま新規でない
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -430,3 +430,42 @@ def test_fetch_all_uses_daemon_threads_and_keeps_order(monkeypatch):
     assert res[1][0] == "err" and isinstance(res[1][1], ValueError)
     assert kinds and all(kinds)                                    # 終了時に join されない daemon
     assert trends._fetch_all(fn, [], workers=2, budget_s=1) == []
+
+
+def test_hf_facts_go_into_summary_and_remixes_are_capped():
+    now = datetime.now(timezone.utc).isoformat()
+
+    def row(mid, likes, **kw):
+        return {"id": mid, "createdAt": now, "likes": likes, "downloads": 5, "trendingScore": 50, **kw}
+    small = row("acme/tiny-1", 1, tags=["ja", "license:mit", "base_model:finetune:acme/tiny-0"],
+                safetensors={"total": 1_230_000_000})
+    many = [row(f"u{i}/Big-X", 100 + i, tags=["base_model:big/Big"]) for i in range(40)]
+    rows = [{**r, "first_seen": r["created"]} for r in trends.parse_hf_models(many + [small], 24)]
+    got = trends._hf_candidates(rows)
+    ids = [c["trend"]["id"] for c in got]
+    assert ids[0] == "acme/tiny-1" and len(ids) == 1 + trends.HF_REMIX_MAX   # 自社の前の版が元なら改造版に数えない
+    assert ids[1] == "u39/Big-X"
+    for word in ("大きさ 12億パラメータ", "ライセンス mit", "日本語に対応", "元のモデル acme/tiny-0"):
+        assert word in got[0]["summary"]
+
+
+def test_hf_retries_once_when_rate_limited(monkeypatch):
+    calls = []
+
+    def fake(url, timeout):
+        calls.append(url)
+        if len(calls) == 1:
+            raise trends.urllib.error.HTTPError(url, 429, "Too Many", {}, None)
+        return ["ok"]
+    monkeypatch.setattr(trends, "_get_json", fake)
+    monkeypatch.setattr(trends, "HF_RETRY_WAIT_S", 0)
+    assert trends._get_hf("https://x") == ["ok"] and len(calls) == 2
+
+
+def test_seen_left_from_paused_period_does_not_make_backlog_new(monkeypatch, tmp_path):
+    """収集を止めていた間に公開された分を、再開した日に「今日が初出」として並べない。"""
+    monkeypatch.setattr(trends, "_seen_path", lambda: str(tmp_path / "s.json"))
+    now = datetime.now(timezone.utc)
+    trends._save_seen({"Qwen/known": now - timedelta(days=20)})
+    _hf_server(monkeypatch, {"Qwen": [_hf("Qwen/backlog", 24 * 10, likes=900), _hf("Qwen/today", 5)]}, [])
+    assert [c["trend"]["id"] for c in trends.hf_models(24)] == ["Qwen/today"]

@@ -1,4 +1,4 @@
-"""「今日のClaude機能」(xnewsbot/feature_tip.py)の選び方・検査・取り込み・表示のテスト。claude と通信は使わない。"""
+"""「今日のTips」(xnewsbot/feature_tip.py)の選び方・検査・取り込み・表示のテスト。claude と通信は使わない。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from xnewsbot import digest, feature_tip, genres, newsfeeds  # noqa: E402
 from xnewsbot import line_client as lc  # noqa: E402
 from xnewsbot.curator import parse_curated  # noqa: E402
 
-G = "Claudeの機能"
+G = "今日のTips"
 D = date(2026, 12, 29)
 NOW = datetime(2026, 12, 28, 22, 30, tzinfo=UTC)
 URL = "https://claude.com/changelog/x"
@@ -31,7 +31,7 @@ def state(tmp_path, monkeypatch):
 
 
 def _entry(url=URL):
-    return {"title": "New", "url": url, "published": "2026-12-28T20:00:00+00:00"}
+    return {"product": "Claude", "title": "New", "url": url, "published": "2026-12-28T20:00:00+00:00"}
 
 
 def _out(kind="catalog", **kw) -> str:
@@ -51,10 +51,13 @@ def _gen(out, day=D):
 
 def test_catalog_ids_unique_and_official():
     fs = feature_tip.catalog()
-    assert len({f["id"] for f in fs}) == len({f["name"] for f in fs}) == len(fs) > 7
+    assert len({f["id"] for f in fs}) == len({(f["product"], f["name"]) for f in fs}) == len(fs) > 7
     assert all(1 <= f["importance"] <= 10 for f in fs)
     assert all(f["about"] and f["url"].startswith("https://") for f in fs)
     assert fs[0]["id"] == "projects"
+    # Claude 2つごとに Codex を1つ挟む
+    assert [f["product"] for f in fs[:6]] == ["Claude", "Claude", "Codex"] * 2
+    assert {f["product"] for f in fs} == {"Claude", "Codex"}
 
 
 def test_rotation_covers_all_then_oldest_with_week_gap():
@@ -162,14 +165,54 @@ def test_new_entries_window_seen_and_mirror(monkeypatch):
         asked.append(url)
         return [] if len(asked) == 1 else [item("old", 80), item("a", 30), item("seen", 2), item("b", 1)]
     monkeypatch.setattr(newsfeeds, "fetch_feed", fetch)
+    monkeypatch.setattr(feature_tip, "_codex_changelog", lambda: [])
     assert [e["url"] for e in feature_tip.new_entries(["seen"], NOW)] == ["b", "a"]
     assert asked == list(feature_tip.CHANGELOG_FEEDS)
 
 
+CODEX_HTML = """
+<ul><li id="codex-2026-12-28-app">目次</li></ul>
+<li id="codex-2026-12-28-app" class="x" data-product="codex" data-products="codex"> <time class="t">2026-12-28</time>
+ <h3><span>Codex app <span>26.1228</span></span></h3><p>New sidebar &amp; more</p><h4>Fix</h4></li>
+<li id="github-release-1" data-products="chatgpt codex" data-release-url="https://github.com/openai/codex/releases/tag/rust-v0.181.0">
+ <time>2026-12-27</time><h3>Codex CLI <span>0.181.0</span></h3></li>
+<li id="chat" data-products="chatgpt"><time>2026-12-28</time><h3>Chat only</h3></li>
+<li id="old" data-products="codex"><time>2026-12-01</time><h3>Old</h3></li>
+<li id="bad" data-products="codex"><time>2026-13-99</time><h3>Bad</h3></li>
+"""
+
+
+def test_codex_changelog_page_then_release_fallback(monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr(feature_tip, "_claude_changelog", lambda: (_ for _ in ()).throw(EOFError("途中切れ")))
+    monkeypatch.setattr(newsfeeds, "_get", lambda url: CODEX_HTML.encode())
+    got = feature_tip.new_entries([], NOW)     # Claude 側が読めなくても Codex は出る
+    base = feature_tip.CODEX_CHANGELOG
+    assert [(e["product"], e["title"], e["url"]) for e in got] == [
+        ("Codex", "Codex app 26.1228", f"{base}#codex-2026-12-28-app"),
+        ("Codex", "Codex CLI 0.181.0", "https://github.com/openai/codex/releases/tag/rust-v0.181.0")]
+    assert "New sidebar & more" in got[0]["text"]
+
+    def item(title):
+        return newsfeeds.FeedItem(title=title, url=f"u/{title}", source="s", published=NOW, origin="feed")
+    monkeypatch.setattr(newsfeeds, "_get", lambda url: None)
+    monkeypatch.setattr(newsfeeds, "fetch_feed", lambda *a, **k: [item("0.181.0"), item("0.182.0-alpha.1")])
+    assert [e["title"] for e in feature_tip.new_entries([], NOW)] == ["Codex CLI 0.181.0"]
+
+
+def test_codex_tip_heading_and_sources(session):
+    codex = next(f for f in feature_tip.catalog() if f["product"] == "Codex")
+    tip = feature_tip.parse(_out(sources=["https://openai.com/a", "https://claude.com/a", "https://github.com/openai/codex/releases",
+                                          "https://github.com/openai/codex-evil"]), [], codex)
+    assert tip["urls"] == [codex["url"], "https://openai.com/a", "https://github.com/openai/codex/releases"]
+    spec = json.dumps(lc.digest_specs({"AI": [], G: _items(session, tip)}, digest_date=D, slot="morning"), ensure_ascii=False)
+    assert "今日のCodex Tips" in spec and "今日のClaude Tips" not in spec
+
+
 def test_not_collected_but_always_displayed():
     assert genres.TIP_KEYS == [G] and G not in genres.SELECTABLE_KEYS
-    assert G not in pipeline._with_always(["AI"]) and pipeline._with_always([]) == []
-    assert genres.display_genres(["AI"]) == ["AI", G]
+    assert G not in pipeline._with_always(["AI"]) and pipeline._with_always([]) == ["オープンモデル"]
+    assert genres.display_genres(["AI"]) == ["AI", "オープンモデル", G]
 
 
 def _items(session, tip):
@@ -186,7 +229,7 @@ def test_line_row_detail_and_points(session):
     specs = lc.digest_specs({"AI": digest.items_of_digest(session, news.id), G: its}, digest_date=D, slot="morning")
     first, last = (json.dumps(specs[i], ensure_ascii=False) for i in (0, -1))
     assert "プロジェクト" not in first and "ニュース" in first
-    assert "知っておくべき重要度 8/10" in last and "要約" in last
+    assert "今日のClaude Tips" in last and "知っておくべき重要度 8/10" in last and "要約" in last
     text = lc.detail_spec(its[0], f"20261229:morning:{G}:0")["text"]
     assert "知っておくべき重要度: 8/10\n理由" in text and tip["urls"][0] in text
     # 紹介だけの日でも組み立てが落ちない
@@ -225,3 +268,44 @@ def test_tip_alone_is_not_delivered_on_failed_day(session, messenger):
     assert push() == [] and sub.last_morning_on is None
     digest.ingest_curated(session, "AI", D, "morning", parse_curated([{"title": "n", "summary": "s"}]), [])
     assert push() and sub.last_morning_on == D
+
+
+def test_codex_comes_after_two_claude_even_with_new_claude_features(monkeypatch):
+    base = {"published": "2026-12-28T00:00:00+00:00"}
+    claude = [{"product": "Claude", "title": f"c{i}", "url": f"{URL}{i}", **base} for i in range(4)]
+    codex = {"product": "Codex", "title": "x", "url": "https://learn.chatgpt.com/docs/changelog#x", **base}
+    feed = list(claude)
+    monkeypatch.setattr(feature_tip, "new_entries", lambda seen, now=None: [e for e in feed if e["url"] not in seen])
+    got, prompts = [], []
+    for i in range(3):
+        day = D + timedelta(days=i)
+        feed[:] = claude[:i + 1] + ([codex] if i >= 1 else [])
+
+        def run(prompt, timeout, i=i):
+            prompts.append(prompt)
+            return _out("new", url=claude[i]["url"]) if i < 2 else _out()
+        tip = feature_tip.generate(day, run=run)
+        feature_tip.save_state(tip, day)
+        feature_tip.save_state(tip, day)   # 同じ日の取り込み直しは回数に数えない
+        got.append(tip["product"])
+    assert got == ["Claude", "Claude", "Codex"]
+    assert codex["url"] in prompts[2] and claude[2]["url"] not in prompts[2]   # 2日目に選ばれなかった Codex の新着も残る
+    st = feature_tip.load_state()
+    assert st["recent"] == ["Claude", "Codex"] and claude[2]["url"] not in st["seen"]
+
+
+@pytest.mark.parametrize("recent, product", [(["Claude"], "Claude"), (["Claude", "Claude"], "Codex")])
+def test_short_intro_redo_keeps_product_and_order(recent, product):
+    feature_tip.state_path().write_text(json.dumps({"date": "2026-12-28", "tip": {"id": "a"}, "recent": recent}))
+    first, _ = _gen("壊れた出力")
+    feature_tip.save_state(first, D)
+    again, _ = _gen(_out())
+    feature_tip.save_state(again, D)
+    assert first["short"] and "short" not in again
+    assert (again["product"], again["id"]) == (product, first["id"])
+    assert feature_tip.load_state()["recent"] == [*recent, product][-2:]
+
+
+def test_old_state_counts_as_claude():
+    feature_tip.state_path().write_text(json.dumps({"date": "2026-12-29", "tip": {"id": "projects"}, "shown": {}}))
+    assert feature_tip.load_state()["recent"] == ["Claude"]

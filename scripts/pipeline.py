@@ -606,7 +606,7 @@ def _user_genres(settings, line_user_id: str) -> list[str]:
 
 def _with_always(genres: list[str]) -> list[str]:
     """常時ジャンル(genres.toml の selectable=false)を必ず含めた、収集するジャンルの表示順のリストにする。
-    「今日のClaude機能」(tip=true)は集める物が無いので入れない(scripts/feature_tip.py が別に作る)。"""
+    「今日のTips」(tip=true)は集める物が無いので入れない(scripts/feature_tip.py が別に作る)。"""
     chosen = set(genres) | set(ALWAYS_KEYS)
     return [g for g in ENABLED_KEYS if g in chosen and g not in TIP_KEYS]
 
@@ -772,14 +772,14 @@ def cmd_ingest(args) -> None:
 
     # 全ジャンルの解析を DB 更新の前に済ませる(途中のジャンルで落ちて、前のジャンルだけ書き換わるのを防ぐ)
     parsed = {genre: parse_curated(cur_genres.get(genre, [])) for genre in raw["genres"]}
-    # 今日のClaude機能。作れなかった日は空で取り込む(常時ジャンルなので、行が無いと揃い判定が「未完」になる)
+    # 今日のTips。作れなかった日は空で取り込む(常時ジャンルなので、行が無いと揃い判定が「未完」になる)
     tip, tip_items, tip_sources = None, [], []
     if getattr(args, "tip", None):
         try:
             tip = json.loads(Path(args.tip).read_text(encoding="utf-8"))
             tip_items, tip_sources = feature_tip.as_curated(tip, "")
         except Exception as e:  # 紹介の不具合でニュースを止めない
-            print(f"  Claude機能: 紹介を読めず、なしで続行 ({e!r})", file=sys.stderr)
+            print(f"  Tips: 紹介を読めず、なしで続行 ({e!r})", file=sys.stderr)
             tip = None
     # 配信前レビュー(scripts/review_digest.py)が全件外したジャンル。収集失敗の空とは違い「空で確定」
     emptied = set(curated.get("review_emptied") or [])
@@ -814,7 +814,7 @@ def cmd_ingest(args) -> None:
         try:
             feature_tip.save_state(tip, local_date)
         except Exception as e:  # 記録できなくても配信は続ける(翌日に同じ機能が出うるだけ)
-            print(f"  Claude機能: 紹介の記録を保存できず続行 ({e})", file=sys.stderr)
+            print(f"  Tips: 紹介の記録を保存できず続行 ({e})", file=sys.stderr)
     if curated.get("curation_route") != "original":
         _advance_watch_state(raw, cur_genres, local_date)
     print(f"ingest 完了 ({local_date} / {slot}, 市況 {len(raw.get('market') or [])} 件, "
@@ -853,8 +853,9 @@ def _advance_watch_state(raw: dict, cur_genres: dict, local_date: date) -> None:
 # 2026-12-08 3本柱(マーケット=株 / 実用AI=AI / テック・ロボ=テクノロジー)＋競合。
 # 競合は AI と同じ組: AI 教育・AI コミュニティの話で、同じ出来事が AI の候補にも出やすい。
 # マーケット(株)とテック・ロボ(テクノロジー)をもう1組にする(raw が 300KB 未満なら1セッションで横断処理)。
-# スタートアップ(・造船)とヘルスケア(健康)も AI と同じ組: 資金調達や医療 AI の記事は AI の候補と重なりやすい。
-CURATE_GROUPS = [["AI", "スタートアップ", "健康", "競合"], ["株", "テクノロジー"]]
+# オープンモデル・スタートアップ(・造船)も AI と同じ組: モデルの公開や資金調達の記事は AI の候補と重なりやすい。
+# ヘルスケア(健康)は、AI の組が大きくなりすぎないよう 2026-12-29 にもう片方へ移した。
+CURATE_GROUPS = [["AI", "オープンモデル", "スタートアップ", "競合"], ["株", "テクノロジー", "健康"]]
 # raw がこれ未満なら分割しない。1セッションで読み切れる大きさなら、組をまたぐ重複を避けられる
 # 1セッションの方がよい(288KB では問題なく、489KB で文脈があふれ自動圧縮が走った。2026-10-02 実測)。
 SPLIT_MIN_BYTES = 300_000
@@ -1107,7 +1108,7 @@ def main() -> None:
     pi = sub.add_parser("ingest", help="キュレーション結果(curated)を DB に取り込む")
     pi.add_argument("--raw", required=True, help="collect が出した raw JSON")
     pi.add_argument("--curated", required=True, help="Claude Code が書いた curated JSON")
-    pi.add_argument("--tip", help="今日のClaude機能の JSON(scripts/feature_tip.py が書いた物)")
+    pi.add_argument("--tip", help="今日のTipsの JSON(scripts/feature_tip.py が書いた物)")
     pi.add_argument("--date", help="YYYY-MM-DD(省略時は raw の date)")
     pi.add_argument("--slot", choices=SLOTS, help="省略時は raw の slot")
 

@@ -32,7 +32,7 @@
 #               ※いいね下限を満たさなくても表示回数が多い速報は採用します(config の collect_min_views_floor)。
 # - min_faves_en: 任意。英語クエリの最低いいね数(省略時は max(min_faves, 500))。
 # - selectable: 任意(既定 true)。false にするとオンボーディングの選択肢に出さず、
-#               全員に常時収集・常時配信する「常時ジャンル」になる(現在は「Claudeの機能」)。
+#               全員に常時収集・常時配信する「常時ジャンル」になる(現在は「オープンモデル」と「今日のTips」)。
 # - watch     : 任意(既定 false)。true にすると keywords・feeds 等を使わず、管理画面の「監視アカウント」に
 #               登録した X アカウントの全投稿(前回の取り込みから今回まで。引用・自分のスレッドの続きを含み、
 #               リポストと他人への返信は除く)を集める。
@@ -44,8 +44,8 @@
 # - empty_note: 任意。その日のニュースが0件のとき、1通目に「ジャンル名 + この文」を1行出す。
 # - context_file: 任意。XNEWS_PRIVATE_DIR の中のファイル名。中身をキュレーションに参考情報として渡す。
 #   ※XNEWS_PRIVATE_DIR に genres.toml があれば、同じ key のジャンルに語・アカウント・feeds 等を足す(公開しない設定用)。
-# - tip       : 任意(既定 false)。true のジャンルはニュースを集めず、「今日のClaude機能」を1件だけ載せる
-#               (xnewsbot/feature_tip.py。紹介する機能の一覧は config/claude_features.toml)。今日の要点には入れない。
+# - tip       : 任意(既定 false)。true のジャンルはニュースを集めず、「今日のClaude Tips」か「今日のCodex Tips」を1件だけ載せる
+#               (xnewsbot/feature_tip.py。紹介する機能の一覧は config/claude_features.toml と codex_features.toml)。今日の要点には入れない。
 # - note      : 任意のメモ(動作には影響しません)。
 # - lang      : 廃止(2026-10-01)。互換のため書いても無視されます。
 #
@@ -274,6 +274,34 @@ feeds = [
 ]
 
 [[genre]]
+key = "オープンモデル"
+selectable = false
+news_max = 45
+dedupe_days = 14
+trend_sources = ["hf_models"]
+note = "誰でもダウンロードして使えるように重みが公開された AI モデルを、有名でない物も含めて毎日載せる(2026-12-29 本人の希望)。3本柱の件数には数えない。購読者の設定を変えずに全員へ届くよう常時ジャンルにする。"
+# 先頭8語が Google ニュース日本語の主クエリ。モデルそのものは trend_sources の Hugging Face(公開の場)から拾う。
+keywords = [
+  "オープンウェイト", "オープンモデル", "オープンソース LLM", "ローカルLLM", "国産LLM", "Hugging Face", "Qwen", "DeepSeek",
+  "Gemma", "Llama", "Mistral", "gpt-oss", "Kimi", "GLM",
+]
+keywords_en = [
+  "open-weight model", "open weights", "open-source model", "Hugging Face", "Qwen", "DeepSeek", "Gemma", "Mistral",
+  "open source LLM", "local LLM", "Kimi", "GLM", "Nemotron", "gpt-oss",
+]
+exclude = ["必ず儲かる", "稼げる", "LINE登録", "推奨銘柄", "爆上げ", "プレゼント企画"]
+feeds = [
+  { url = "https://huggingface.co/blog/feed.xml", name = "Hugging Face Blog", hours = 48 },
+  { url = "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_ollama.xml", name = "Ollama", hours = 48 },
+  { url = "https://mistral.ai/rss.xml", name = "Mistral", hours = 48 },
+  { url = "https://www.interconnects.ai/feed", name = "Interconnects", hours = 48 },
+  { url = "https://sebastianraschka.com/rss_feed.xml", name = "Sebastian Raschka", hours = 48 },
+  { url = "https://www.marktechpost.com/feed/", name = "MarkTechPost", filter = true },
+  { url = "https://the-decoder.com/feed/", name = "The Decoder", filter = true },
+  { url = "https://simonwillison.net/atom/everything/", name = "Simon Willison", filter = true },
+]
+
+[[genre]]
 key = "競合"
 private = true
 dedupe_days = 60
@@ -289,10 +317,10 @@ watch = true
 note = "管理画面で登録した X アカウント(例: @ClaudeDevs)の、前回の取り込みから今回までの全投稿。要約はキュレーションが行う。"
 
 [[genre]]
-key = "Claudeの機能"
+key = "今日のTips"
 selectable = false
 tip = true
-note = "Claude のアプリの機能を毎朝1つ紹介する(2026-12-29 追加)。更新履歴に新機能があればそれ、無ければ config/claude_features.toml から順に。最後の通に出るよう一番後ろに置く。"
+note = "Claude と Codex の機能を毎朝どちらか1つ紹介する(2026-12-29 追加)。LINE の見出しは「今日のClaude Tips」「今日のCodex Tips」。更新履歴に新機能があればそれ、無ければ config/claude_features.toml と codex_features.toml から順に。最後の通に出るよう一番後ろに置く。"
 
 # ---- 停止・統合済みジャンル(過去記事の表示・設定互換のため定義を残し enabled = false にする) ----
 
@@ -322,3 +350,9 @@ keywords = [
 key = "ミーム"
 enabled = false
 note = "2026-12-28 停止(本人「もう要らない、消して」)。調査のコードも消した。過去記事の表示の互換のため定義だけ残す。"
+
+[[genre]]
+key = "Claudeの機能"
+enabled = false
+merged_into = "今日のTips"
+note = "2026-12-29 に Codex も紹介するため「今日のTips」へ改名。"

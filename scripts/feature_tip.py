@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""「今日のClaude機能」の記事を1件作って JSON に書く(ops/deliver.sh が収集の後に裏で呼ぶ)。
+"""「今日のTips」の記事を1件作って JSON に書く(ops/deliver.sh が収集の後に裏で呼ぶ)。
 
     python scripts/feature_tip.py --raw /tmp/xnews_raw.json --out /tmp/xnews_tip.json
 
@@ -33,7 +33,7 @@ def main() -> int:
     day = date.fromisoformat(json.loads(Path(a.raw).read_text(encoding="utf-8"))["date"])
     tip = feature_tip.generate(day)
     Path(a.out).write_text(json.dumps(tip, ensure_ascii=False), encoding="utf-8")
-    print(f"Claude機能: {tip['title']} (種類={tip['kind']} 重要度={tip['importance']})", file=sys.stderr)
+    print(f"Tips: {tip['title']} (種類={tip['kind']} 重要度={tip['importance']})", file=sys.stderr)
     return 0
 
 
