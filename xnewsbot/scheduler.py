@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from sqlmodel import Session, select
 
-from . import digest, page
+from . import digest, page, phone
 from . import line_client as lc
 from .config import Settings, get_settings
 from .db import get_session
@@ -118,7 +118,16 @@ def deliver_to_subscriber(
     line_quota = fetch_quota(sub.push_target) if fetch_quota else None
     specs = lc.digest_specs(grouped, slot=slot, digest_date=local_date, page_url=page_url,
                             x_usage=x_usage, line_quota=line_quota)
-    messenger.push(sub.push_target, specs)  # push_to(グループ等)があればそこへ、無ければ1:1
+    use_line = get_settings().line_delivery
+    if use_line:
+        messenger.push(sub.push_target, specs)  # push_to(グループ等)があればそこへ、無ければ1:1
+    points = lc._pick_points(grouped)
+    try:
+        phone.notify(sub.id, local_date, slot, lc.edition_heading(local_date, slot), points[0].title if points else "")
+    except Exception as e:
+        if not use_line:
+            raise       # 知らせる手段がこれだけの時は、配信済みにせず復旧の回に任せる
+        log.warning("スマホ通知は送れず(LINE は送信済み): %s: %s", type(e).__name__, e if isinstance(e, RuntimeError) else "")
     if mark_delivered:
         sub.set_last_on(slot, local_date)
         session.add(sub)

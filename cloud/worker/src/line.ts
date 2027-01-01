@@ -6,6 +6,8 @@ export interface Env {
   LINE_CHANNEL_SECRET: string;
   LINE_CHANNEL_ACCESS_TOKEN: string;
   GITHUB_DISPATCH_TOKEN: string;
+  /** スマホ通知の秘密鍵(scripts/make-vapid.mjs)。無ければ通知だけ使えない */
+  VAPID_PRIVATE_JWK?: string;
 }
 
 const LINE_API = "https://api.line.me/v2/bot";

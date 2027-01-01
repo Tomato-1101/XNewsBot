@@ -46,15 +46,27 @@ _env = Environment(loader=FileSystemLoader(Path(__file__).resolve().parent / "te
 
 def _sig(secret: str, sub_id: int, d: date, slot: str) -> str:
     """Worker(page.ts)と同じ計算。鍵は LINE のチャネルシークレット(Actions と Worker の両方に既にある)。"""
-    msg = f"xnewsbot-page:v1:{sub_id}:{d:%Y%m%d}:{slot}"
+    return _mac(secret, f"xnewsbot-page:v1:{sub_id}:{d:%Y%m%d}:{slot}")
+
+
+def _mac(secret: str, msg: str) -> str:
     return hmac.new(secret.encode(), msg.encode(), hashlib.sha256).hexdigest()[:32]
 
 
-def page_url(sub_id: int, d: date, slot: str) -> str:
-    s = get_settings()
-    if not s.line_channel_secret:
+def _secret() -> str:
+    secret = get_settings().line_channel_secret
+    if not secret:
         raise RuntimeError("LINE_CHANNEL_SECRET が未設定のため、ニュースのページの URL を作れません")
-    return f"{s.page_base_url.rstrip('/')}/n/{d:%Y%m%d}-{slot}-{sub_id}-{_sig(s.line_channel_secret, sub_id, d, slot)}"
+    return secret
+
+
+def page_url(sub_id: int, d: date, slot: str) -> str:
+    return f"{get_settings().page_base_url.rstrip('/')}/n/{d:%Y%m%d}-{slot}-{sub_id}-{_sig(_secret(), sub_id, d, slot)}"
+
+
+def home_path(sub_id: int) -> str:
+    """いつも最新の回を開く場所(ホーム画面のアイコンと通知が開く)。"""
+    return f"/n/home-{sub_id}-{_mac(_secret(), f'xnewsbot-home:v1:{sub_id}')}"
 
 
 def kv_key(sub_id: int, d: date, slot: str) -> str:
@@ -256,7 +268,7 @@ def _article(item: NewsItem, tz: ZoneInfo) -> dict:
 
 def render(grouped: dict[str, list[NewsItem]], *, d: date, slot: str, now: datetime, tz: str = lc.DEFAULT_TZ,
            market: list[dict] | None = None, schedule: list[dict] | None = None,
-           empty_genres: list[str] | None = None, notice: str = "") -> str:
+           empty_genres: list[str] | None = None, notice: str = "", home: str = "") -> str:
     """ページの HTML。grouped の順(=genres.toml の順)にジャンルを並べ、中は重要 → 通常(rank 順)。"""
     zone = ZoneInfo(tz)
     sections = []
@@ -270,7 +282,7 @@ def render(grouped: dict[str, list[NewsItem]], *, d: date, slot: str, now: datet
     return _env.get_template("page.html").render(
         heading=lc.edition_heading(d, slot), total=sum(len(s["articles"]) for s in sections), sections=sections,
         notes=[f"{lc._genre_label(g)}: {empty_note(g)}" for g in empty_genres or [] if empty_note(g)],
-        disclaimer=lc.DISCLAIMER, notice=notice, script=script,
+        disclaimer=lc.DISCLAIMER, notice=notice, home=home, script=script,
         script_hash=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode(),
         **market_context(market, schedule, now))
 
@@ -280,5 +292,5 @@ def build_for(session: Session, sub: Subscriber, d: date, slot: str, now: dateti
     grouped = digest.assemble_for_genres(session, display_genres(sub.enabled_genres), d, slot)
     empty = [g for g, items in grouped.items() if not items and digest.get_genre_digest(session, g, d, slot)]
     html = render(grouped, d=d, slot=slot, now=now, tz=sub.tz, market=digest.get_market(session, d, slot),
-                  schedule=digest.get_schedule(session, d, slot), empty_genres=empty)
+                  schedule=digest.get_schedule(session, d, slot), empty_genres=empty, home=home_path(sub.id))
     return page_url(sub.id, d, slot), save(session, kv_key(sub.id, d, slot), html)

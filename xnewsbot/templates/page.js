@@ -53,6 +53,82 @@
     });
   });
 
+  // --- スマホの通知と、ホーム画面のアイコンから開いた時 ---
+  var box = document.getElementById("phone");
+  if (box) setupPhone(box, box.getAttribute("data-home"));
+
+  function setupPhone(box, home) {
+    var text = box.querySelector("p"), btn = box.querySelector("button");
+    var app = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+    var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    var left = 0;
+
+    // アイコンから開いた画面は閉じずに残るので、時間をおいて戻った時に新しい回があれば移る
+    if (app) {
+      document.addEventListener("visibilitychange", function () {
+        if (document.hidden) { left = Date.now(); return; }
+        if (!left || Date.now() - left < 1800000) return;
+        fetch(home, { method: "HEAD", cache: "no-store" }).then(function (r) {
+          if (r.ok && new URL(r.url).pathname !== base) location.replace(home);
+        }).catch(function () { /* 通信できない時は、いまの回のまま */ });
+      });
+    }
+
+    function button(label, act) {
+      btn.hidden = !label;
+      btn.disabled = false;
+      btn.textContent = label || "";
+      btn.onclick = act && function () {
+        btn.disabled = true;
+        act().catch(function () { text.textContent = "うまくいきませんでした。もう一度押してください。"; btn.disabled = false; });
+      };
+    }
+    function api(method, sub) {
+      return fetch(home + "/push", { method: method, body: JSON.stringify({ endpoint: sub.endpoint }) }).then(function (r) {
+        if (!r.ok) throw new Error(String(r.status));
+      });
+    }
+
+    if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) {
+      if (ios && !app) {
+        text.textContent = "Safari の共有ボタンから「ホーム画面に追加」すると、アイコンからいつも最新のニュースを開けて、" +
+          "朝の更新の通知も受け取れます。LINE の中で開いている時は、先に Safari で開いてください。";
+      }
+      return;
+    }
+    fetch(home + "/push", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
+      if (!s.key) return;
+      return navigator.serviceWorker.register("/n/sw.js?h=" + encodeURIComponent(home), { scope: "/n/" }).then(function (reg) {
+        function show() {
+          return reg.pushManager.getSubscription().then(function (sub) {
+            if (Notification.permission === "denied") {
+              text.textContent = "通知は、この端末の設定で止められています。";
+              button(null);
+            } else if (sub) {
+              text.textContent = "朝の更新を、この端末に通知します。";
+              button("通知を止める", function () {
+                return api("DELETE", sub).then(function () { return sub.unsubscribe(); }).then(show);
+              });
+              return api("POST", sub);   // サーバー側の登録が消えていても、開くたびに直る
+            } else {
+              if (app) document.querySelector(".lead").after(box);   // アイコンから開いた人には最初に見せる
+              text.textContent = "朝の更新を、この端末に通知できます。";
+              button("通知を受け取る", function () {
+                return Notification.requestPermission().then(function (p) {
+                  if (p !== "granted") return show();
+                  return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: s.key }).then(function (sub) {
+                    return api("POST", sub);
+                  }).then(show);
+                });
+              });
+            }
+          });
+        }
+        return navigator.serviceWorker.ready.then(show);
+      });
+    }).catch(function () { /* 通知が使えなくても、読むのには困らない */ });
+  }
+
   // --- AI解説: 押した時だけ作る。できあがるまで経過時間を出す ---
   $("[data-explain]").forEach(function (box) {
     var btn = box.querySelector("button");

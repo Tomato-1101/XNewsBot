@@ -259,7 +259,7 @@ def _fit_component(comp, limit: int):
     return comp
 
 
-# -- 要点バブル --
+# -- 今日の要点 --
 
 def _pick_points(grouped: dict[str, list[NewsItem]]) -> list[NewsItem]:
     """今日の要点(最大5本): 常時ジャンル(genres.toml の selectable=false)の big をすべて先頭
@@ -416,7 +416,7 @@ DETAIL_MAX_CHARS = 4800
 
 
 def detail_spec(item: NewsItem, payload: str | None = None) -> dict:
-    """「詳細を読む」タップで返す本文。見出しの再掲で終わらせず長め解説(detail。
+    """過去に届いた見出しを押した時に返す本文。見出しの再掲で終わらせず長め解説(detail。
     無ければ summary)を載せる。出典は本文を載せず、媒体名/@ハンドルと URL だけ残す。
 
     過去に届いた見出しのボタン用(今の配信はページで読むので、詳細の postback は出さない)。

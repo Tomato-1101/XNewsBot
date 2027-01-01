@@ -2872,6 +2872,9 @@
   "sig": "40bc032fc6ce240131978c96e8454ad3",
   "key": "page:20261119:morning:1",
   "value": "H4sIAAAAAAAC/wEgAN//PHA+5pel5pys6Kqe8J+YgOOBruODmuODvOOCuDwvcD4PccDCIAAAAA==",
+  "home_sig": "506df8054105cd2d5f440c68be032ec5",
+  "notify_body": "{\"title\": \"見出し\", \"body\": \"本文\", \"page\": true}",
+  "notify_sig": "94bd105c68d8939809af571fbe435274",
   "html": "<p>日本語😀のページ</p>"
  }
 }

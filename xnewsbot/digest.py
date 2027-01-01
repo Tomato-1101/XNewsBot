@@ -208,7 +208,7 @@ def save_schedule(session: Session, d: date, slot: str, schedule: list[dict]) ->
 
     既存とはマージする: 同じ予定(name と at が同じ)は新しい値で上書きし、新しい結果に無い既存の
     予定は残す。再収集で一部の取得元だけ失敗したときに、未到来の FOMC 等が消えないようにするため。
-    並び順・件数の絞り込みは表示側(line_client._schedule_rows)が行う。"""
+    並び順・件数の絞り込みは表示側(page.market_context)が行う。"""
     existing = session.exec(
         select(ScheduleSnapshot).where(ScheduleSnapshot.digest_date == d, ScheduleSnapshot.slot == slot)
         .order_by(ScheduleSnapshot.id)

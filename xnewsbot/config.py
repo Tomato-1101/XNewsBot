@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     # --- LINE Messaging API ---
     line_channel_access_token: str | None = None
     line_channel_secret: str | None = None
+    # False にすると LINE へは何も送らず、ページとスマホ通知(xnewsbot/phone.py)だけにする
+    line_delivery: bool = True
     # ニュースのページ(xnewsbot/page.py)を出す Cloudflare Worker の場所
     page_base_url: str = "https://xnewsbot.zhaounhaku.workers.dev"
 
