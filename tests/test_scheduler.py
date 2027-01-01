@@ -4,7 +4,9 @@ import json
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from xnewsbot import digest, scheduler
+import pytest
+
+from xnewsbot import digest, page, scheduler
 from xnewsbot.curator import parse_curated
 from xnewsbot.models import Subscriber
 
@@ -336,3 +338,22 @@ def test_deliver_to_subscriber_without_fetch_quota_hides_line_row(session, messe
     blob = json.dumps(specs[0], ensure_ascii=False)
     assert "LINE（配信）" not in blob
     assert "X（ニュース取得）  取得できませんでした" in blob
+
+
+@pytest.mark.parametrize("state", ["作れる", "先に作ってある", "作れない"])
+def test_headlines_open_the_page_and_line_is_sent_even_without_it(session, messenger, monkeypatch, state):
+    """見出しの行き先はページのその記事。ページを作れなくても LINE は送り、その日だけ従来どおりトークで詳細を返す。"""
+    digest.ingest_curated(session, "AI", D, "morning", parse_curated(curated_items(1, 1)), make_tweets(3))
+    sub = _onboarded(line_user_id="U21")
+    session.add(sub)
+    session.commit()
+    now = datetime(2026, 6, 8, 8, 0, tzinfo=JST)
+    if state != "作れる":
+        if state == "先に作ってある":
+            page.build_for(session, sub, D, "morning", now)
+        monkeypatch.setattr(page, "render", lambda *a, **k: 1 / 0)
+    specs = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, now_local=now)
+    assert len(messenger.pushes) == 1 and sub.last_morning_on == D
+    url = f"{page.page_url(sub.id, D, 'morning')}?a={page.lc.title_hash('大ニュース0')}"
+    assert (url in json.dumps(specs)) == (state != "作れない")
+    assert ("detail:20260608:morning:AI:0" in json.dumps(specs)) == (state == "作れない")

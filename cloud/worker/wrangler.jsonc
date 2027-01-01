@@ -16,5 +16,6 @@
     // UTC。07:25 JST=定刻の配信、12:30/17:00/21:00 JST=未配信がある日だけの復旧(cloud/DESIGN.md)
     "crons": ["25 22 * * *", "30 3 * * *", "0 8 * * *", "0 12 * * *"]
   },
-  "observability": { "enabled": true }
+  // 呼び出しの記録は URL ごと残る。ニュースのページの URL は開ける鍵なので記録しない(console の出力は残る)
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
 }

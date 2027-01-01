@@ -1109,35 +1109,6 @@ def test_detail_spec_contains_title_and_source():
     assert "https://x.com/u/status/1" in spec["text"]
 
 
-def test_detail_specs_appends_pc_feedback_bubble_for_stable_key():
-    """詳細返信(reply=無料)は安定キーなら2通目(控えめな評価バブル)を足し、PC 版 LINE でも評価できる。
-    1通の容量上限・5通上限を守り、最後のメッセージに quick_reply(AI解説等)を引き継ぐ。"""
-    item = _big(title="長" * 100)
-    specs = lc.detail_specs(item, "20260608:morning:AI:0")
-    assert len(specs) == 2 and len(specs) <= lc.MAX_MESSAGES
-    assert specs[0]["type"] == "text" and specs[0]["quick_reply"] is None
-    fb = specs[1]
-    assert fb["type"] == "flex" and fb["contents"]["type"] == "bubble"
-    assert _bytes(fb["contents"]) <= lc.BUBBLE_MAX_BYTES
-    buttons = [n for n in _actions(fb["contents"]) if n.get("type") == "postback"]
-    assert [(b["label"], b["data"].rsplit(":", 1)[-1]) for b in buttons] == [("興味あり", "good"), ("興味なし", "bad")]
-    assert all("displayText" not in b for b in buttons)
-    # 控えめな B1 調: 緑の primary 塗りつぶしを使わず secondary
-    raw_buttons = [c for c in fb["contents"]["body"]["contents"][-1]["contents"] if c.get("type") == "button"]
-    assert [b["style"] for b in raw_buttons] == ["secondary", "secondary"]
-    # quick_reply は最後のメッセージ(2通目)に引き継がれ、SDK 変換も通る
-    assert [q["label"] for q in fb["quick_reply"]] == ["AI解説", "興味あり", "興味なし"]
-    msg = lc._spec_to_message(fb)
-    assert msg.quick_reply is not None
-    # 空タイトルでも空 text ノードを出さない
-    empty_fb = lc.detail_feedback_spec("", "20260608:morning:AI:abcd1234")
-    assert all(t for t in _texts(empty_fb["contents"]))
-    # id 直指定(モック・旧ボタン)は1通のみ(評価バブルは付けない)
-    item.id = 42
-    old = lc.detail_specs(item, "42")
-    assert len(old) == 1 and old[0]["type"] == "text" and old[0]["quick_reply"] == [{"label": "AI解説", "data": "explain:42"}]
-
-
 def test_spec_to_sdk_message_text_and_flex():
     """line-bot-sdk v3 への変換が壊れていないか(API名の検証)。"""
     text = lc.text_spec("こんにちは", [{"label": "実用AI", "data": "genre:AI"}])
@@ -1505,3 +1476,19 @@ def test_x_usage_line_hidden_while_x_is_stopped(monkeypatch):
     monkeypatch.setattr(lc.xclient, "ENABLED", False)
     specs, nodes = _usage_node(None)
     assert nodes == [] and "残り使用量" not in _texts(specs[0]["contents"])
+
+
+def test_every_headline_opens_its_article_on_the_page():
+    """見出し・要点を押すとページのその記事が開く。トークに返事が増える postback は1つも残さない。"""
+    grouped = {g: [_big(g, 0, title=f"{g}の大きな話")] + [_small(i, g) for i in range(1, 13)] for g in ("株", "AI", "テクノロジー")}
+    url = "https://w.example/n/20260608-morning-1-" + "a" * 32
+    kw = {"digest_date": date(2026, 6, 8), "slot": "morning", "now": NOW}
+    specs = lc.digest_specs(grouped, page_url=url, **kw)
+    actions = _actions(specs)
+    assert {a["type"] for a in actions} == {"uri"}
+    assert {a["uri"] for a in actions} == {f"{url}?a={lc.title_hash(it.title)}" for its in grouped.values() for it in its}
+    assert all(len(json.dumps(s["contents"], ensure_ascii=False).encode()) <= lc.BUBBLE_MAX_BYTES for s in specs)
+    # 行き先のほかは、ページを使わない時と1文字も変わらない
+    strip = lambda n: ({k: strip(v) for k, v in n.items() if k != "action"} if isinstance(n, dict)
+                       else [strip(v) for v in n] if isinstance(n, list) else n)
+    assert strip(specs) == strip(lc.digest_specs(grouped, **kw))

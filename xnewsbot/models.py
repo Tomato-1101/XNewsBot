@@ -5,7 +5,7 @@
 - NewsItem   : GenreDigest 配下の1ニュース(大/小、見出し・要約・元ツイート)。
 - MarketSnapshot: 「日×スロット」単位の市況(前日終値)。要点バブルの市況ブロックに出す。
 - WatchedAccount: 「監視アカウント」ジャンルで全投稿を集める X アカウント。
-- NewsFeedback: 読者がニュースに付けた評価(興味あり/興味なし)。
+- NewsFeedback: 廃止した「興味あり・興味なし」の過去の記録(もう使わない)。
 """
 
 from __future__ import annotations
@@ -164,11 +164,9 @@ class DeliveryAlert(SQLModel, table=True):
 
 
 class NewsFeedback(SQLModel, table=True):
-    """読者がニュースに付けた評価(興味あり/興味なし)。翌朝のキュレーションに好みとして渡す。
+    """廃止した「興味あり・興味なし」の記録(2027-01 に本人の指示で廃止)。もう読み書きしない。
 
-    ダイジェストの取り込み直しで NewsItem は消えて作り直されるので、外部キーにはせず、
-    ジャンル・見出し・配信日を押した時点の写しで持つ(記事が消えても評価は好みとして残る)。
-    同じ人が同じ記事を押し直したら上書きする(記事の同一性は newsitem_id と見出しで見る。xnewsbot/feedback.py)。"""
+    過去の記録を消さないため、表だけ残す(D1 の同名の表に合わせる)。"""
     id: int | None = Field(default=None, primary_key=True)
     newsitem_id: int = Field(index=True)
     user_id: str = Field(index=True)   # LINE の userId。取れないときは "group"、管理画面は "web"

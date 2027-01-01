@@ -36,13 +36,38 @@ pull_or_die() {
   fi
 }
 
+# ops/deliver.sh からの依頼で、LINE を送る前に D1 へ先に届ける係(裏で回す)。
+# Cloudflare のトークンを ops/deliver.sh と claude の環境に渡さないため、依頼と結果はファイルでやり取りする。
+SYNC_PID=""
+start_sync_loop() {
+  export XNEWS_SYNC_DIR="$WORK/sync"
+  rm -rf "$XNEWS_SYNC_DIR" && mkdir -p "$XNEWS_SYNC_DIR" || return 1
+  (
+    while [ ! -e "$XNEWS_SYNC_DIR/stop" ]; do
+      if [ -e "$XNEWS_SYNC_DIR/request" ]; then
+        rm -f "$XNEWS_SYNC_DIR/request"
+        if d1sync push; then echo "完了" > "$XNEWS_SYNC_DIR/done"; else echo "失敗" > "$XNEWS_SYNC_DIR/done"; fi
+      fi
+      sleep 1
+    done
+  ) &
+  SYNC_PID=$!
+}
+# 最後の同期と重ならないよう、動いている途中なら終わるまで待つ
+stop_sync_loop() {
+  [ -n "$SYNC_PID" ] || return 0
+  touch "$XNEWS_SYNC_DIR/stop"
+  wait "$SYNC_PID"
+  SYNC_PID=""
+}
+
 # 本処理の後始末: サンプルを描き直す → 差分を D1 へ戻す → 本処理の終了コードで終わる。
 # 本処理が失敗していても push する(途中まで取り込んだ記事や障害通知の記録を捨てない)。
-# $1 = 本処理の終了コード
+# $1 = 本処理の終了コード、$2 = no-mock ならサンプルは描き直さない(AI解説。見た目は変わらず、鍵も渡していない)
 finish() {
   local rc="$1" n pushed=0
   [ -f "$XNEWS_LOG" ] && cat "$XNEWS_LOG"
-  if ! "$PY" scripts/render_mock.py; then
+  if [ "${2:-}" != no-mock ] && ! "$PY" scripts/render_mock.py; then
     echo "サンプル(mock_specs)の描画に失敗"
     [ "$rc" -eq 0 ] && rc=1
   fi

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from xnewsbot import explain, mockdata
+from xnewsbot import explain, mockdata, page
 from xnewsbot import line_client as lc
 from xnewsbot.models import GenreDigest, NewsExplanation, NewsItem
 
@@ -38,8 +38,10 @@ run_explain = _load("run_explain")
 # ---------------------------------------------------------------- render_mock
 
 def test_render_mock_is_line_api_messages():
-    msgs = render_mock.render()
+    msgs, html = render_mock.render()
     assert 2 <= len(msgs) <= lc.MAX_MESSAGES                 # 1回の reply に収まる
+    assert page.page_url(0, mockdata.MOCK_DATE, mockdata.MOCK_SLOT) in json.dumps(msgs)
+    assert "架空" in html and "決算サプライズ" in html
     assert msgs[0] == {"type": "text", "text": mockdata.WARNING}
     for m in msgs[1:]:
         # LINE の API にそのまま渡せる形(内部の spec の alt ではなく altText)
@@ -48,18 +50,20 @@ def test_render_mock_is_line_api_messages():
     json.dumps(msgs)                                          # JSON にできる(SDK のオブジェクトが残っていない)
 
 
-def test_render_mock_writes_only_kv(tmp_path):
+def test_render_mock_writes_only_kv(tmp_path, monkeypatch):
     db = tmp_path / "x.db"
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE newsitem (id INTEGER PRIMARY KEY, title TEXT)")   # 本物の表の代わり
     con.execute("CREATE TABLE kv (key VARCHAR NOT NULL PRIMARY KEY, value TEXT NOT NULL, updated_at VARCHAR NOT NULL)")
     con.execute("INSERT INTO kv VALUES ('watch_state', '{}', 't'), ('mock_specs', '古い', 't')")
     con.commit()
-    msgs = render_mock.render()
-    render_mock.save(db, msgs)
+    monkeypatch.setattr("sys.argv", ["render_mock.py", "--db", str(db)])
+    assert render_mock.main() == 0 and render_mock.main() == 0
+    msgs, html = render_mock.render()
     assert con.execute("SELECT count(*) FROM newsitem").fetchone()[0] == 0   # モックの記事を本物の表に混ぜない
     rows = dict(con.execute("SELECT key, value FROM kv"))
     assert rows["watch_state"] == "{}" and json.loads(rows["mock_specs"]) == msgs
+    assert page.unpack(rows["page:20000101:morning:0"]) == html and len(rows) == 3
     con.close()
 
 
@@ -180,6 +184,58 @@ def test_lock_mtime_works_on_this_os(tmp_path):
 
 def test_login_check_is_skipped_only_with_ci_token():
     assert 'if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && ! (cd /tmp && "$CLAUDE" auth status' in DELIVER
+
+
+def _prepare(tmp_path, before: str, py: str = "true", wait: int = 4, sync_dir: bool = True):
+    """ops/deliver.sh の prepare_pages だけを動かす。before は同期係の代わりに裏で動かす物。"""
+    sync = tmp_path / "sync"
+    sync.mkdir()
+    env = {"PATH": "/usr/bin:/bin", "XNEWS_SYNC_WAIT": str(wait), "S": str(sync)}
+    if sync_dir:
+        env["XNEWS_SYNC_DIR"] = str(sync)
+    sh = f'log() {{ echo "$*"; }}; PY={py}; MODE=due; SLOT=morning; DATE_OPT=""; LOG=/dev/null; {_function("prepare_pages")}' \
+         f'{before}\nprepare_pages; echo "rc=$?"'
+    out = subprocess.run(["bash", "-uc", sh], capture_output=True, text=True, timeout=20, env=env).stdout
+    return out, sync
+
+
+def test_prepare_pages_waits_for_sync_result(tmp_path):
+    """前の回の結果(done)は消してから頼み、今回の結果を待つ。"""
+    loop = 'echo 古い結果 > "$S/done"; (until [ -e "$S/request" ]; do sleep 0.1; done; echo 完了 > "$S/done") >/dev/null &'
+    out, _ = _prepare(tmp_path, loop)
+    assert "先行同期: 完了" in out and "古い結果" not in out and "rc=0" in out
+
+
+@pytest.mark.parametrize("kw,expected", [
+    ({"wait": 1}, "終わらないまま送信へ進む"),           # 係が動かない
+    ({"py": "false"}, "送信時に作り直す"),               # ページを作れない
+])
+def test_prepare_pages_never_blocks_delivery(tmp_path, kw, expected):
+    out, _ = _prepare(tmp_path, ":", **kw)
+    assert expected in out and "rc=0" in out
+
+
+def test_prepare_pages_without_sync_loop_returns_at_once(tmp_path):
+    out, sync = _prepare(tmp_path, ":", sync_dir=False)   # Mac で動かす時
+    assert out == "rc=0\n" and list(sync.iterdir()) == []
+
+
+def test_sync_loop_pushes_on_request_and_stops(tmp_path):
+    """cloud/actions/lib.sh: 依頼ファイルが置かれるたびに D1 へ送り、結果を返す。トークンは外へ漏らさない。"""
+    fake = tmp_path / "py"
+    fake.write_text('#!/bin/bash\necho "$* token=${CLOUDFLARE_API_TOKEN:-none}" >> "$CALLS"\n'
+                    '[ "$(wc -l < "$CALLS")" -eq 1 ]\n')   # 1回目は成功、2回目は失敗
+    fake.chmod(0o755)
+    sh = f"""set -uo pipefail; . {ROOT}/cloud/actions/lib.sh; start_sync_loop
+echo "env=${{CLOUDFLARE_API_TOKEN:-none}}"
+for i in 1 2; do rm -f "$XNEWS_SYNC_DIR/done"; touch "$XNEWS_SYNC_DIR/request"
+  until [ -s "$XNEWS_SYNC_DIR/done" ]; do sleep 0.1; done; cat "$XNEWS_SYNC_DIR/done"; done
+stop_sync_loop; echo stopped"""
+    out = subprocess.run(["bash", "-c", sh], capture_output=True, text=True, timeout=30, env={
+        "PATH": "/usr/bin:/bin", "XNEWS_WORK": str(tmp_path / "w"), "XNEWS_PY": str(fake),
+        "CALLS": str(tmp_path / "calls"), "CLOUDFLARE_API_TOKEN": "t1"})
+    assert out.stdout.split() == ["env=none", "完了", "失敗", "stopped"], out.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == ["scripts/d1sync.py push token=t1"] * 2
 
 
 def test_action_scripts_parse():

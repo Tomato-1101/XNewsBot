@@ -263,6 +263,32 @@ def test_pull_then_push_end_to_end(tmp_path, monkeypatch, capsys):
     assert d1.cmd_push(db) == 0 and len(calls) == 2          # 反映済みを送り直さない
 
 
+def test_change_made_while_pushing_goes_out_next_time(tmp_path, monkeypatch):
+    """ページを先に送っている最中に配信済みの記録が付いても、次の push で必ず D1 へ届く(二重配信を防ぐ)。"""
+    db = tmp_path / "xnewsbot.db"
+    make_db(db).close()
+    make_db(d1.base_path(db)).close()
+
+    def write(sql):
+        con = sqlite3.connect(db)
+        con.execute(sql)
+        con.commit()
+        con.close()
+
+    sent: list[str] = []
+
+    def fake(*args, cwd=None):
+        sent.append(Path(args[args.index("--file") + 1]).read_text())
+        if len(sent) == 1:
+            write("UPDATE subscriber SET last_morning_on='2026-11-19'")
+
+    monkeypatch.setattr(d1, "run_wrangler", fake)
+    write("INSERT INTO kv VALUES ('page:20261119:morning:1', 'x', 't')")
+    assert d1.cmd_push(db) == 0 and "page:20261119" in sent[0] and "last_morning_on" not in sent[0]
+    assert d1.cmd_push(db) == 0 and "last_morning_on" in sent[1] and "page:20261119" not in sent[1]
+    assert d1.cmd_push(db) == 0 and len(sent) == 2
+
+
 def test_wrangler_failure_hides_urls(monkeypatch):
     """export は DB 全体を落とせる URL を表示する。失敗時の診断にも残さない。"""
     class R:

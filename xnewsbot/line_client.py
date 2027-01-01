@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import re
@@ -21,7 +22,6 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import xclient
-from .feedback import title_hash
 from .genres import (ALWAYS_KEYS, GENRES, PRIVATE_KEYS, SELECTABLE_KEYS, TIP_KEYS, canonical_genre,
                      empty_note, resolve_enabled_genres)
 from .models import SLOT_LABEL, NewsItem, Subscriber
@@ -180,7 +180,24 @@ def _detail_data(item: NewsItem, digest_date: date | None, slot: str | None) -> 
     return f"detail:{digest_date:%Y%m%d}:{slot}:{item.genre}:{item.rank}"
 
 
-def _detail_action(item: NewsItem, digest_date: date | None, slot: str | None) -> dict:
+def title_hash(title: str) -> str:
+    """記事の目印(見出しの sha1 先頭8桁)。ページの中の位置(#a-…)と、見出しから開く URL(?a=…)に使う。
+
+    rank や id は同じ日の取り込み直しで別の記事を指すが、見出しで引けば別の記事が開くことは無い。"""
+    return hashlib.sha1((title or "").encode("utf-8")).hexdigest()[:8]
+
+
+def edition_heading(d: date, slot: str | None) -> str:
+    return f"{d.month}月{d.day}日({_WEEKDAYS[d.weekday()]}) {'夜' if slot == 'evening' else '朝'}のニュース"
+
+
+def _detail_action(item: NewsItem, digest_date: date | None, slot: str | None, page_url: str | None) -> dict:
+    """見出しを押した時の動き: ニュースのページ(xnewsbot/page.py)を、その記事を開いた状態で出す。
+
+    トークで詳細を返すと返事は必ず一番下に出るので、1本読むたびに見出しまで戻ることになる(2027-01 本人の指摘)。
+    URL を開くだけなら何も送信されず、閉じれば元の位置に戻る。ページを作れなかった日(None)だけトークで返す。"""
+    if page_url:
+        return {"type": "uri", "label": "詳細", "uri": f"{page_url}?a={title_hash(item.title)}"}
     return {"type": "postback", "data": _detail_data(item, digest_date, slot),
             "displayText": f"詳細: {item.title[:30]}"}
 
@@ -421,11 +438,11 @@ def _schedule_rows(schedule: list[dict] | None, now: datetime) -> list[dict]:
     return [r for r in (_schedule_row(ev) for _at, ev in upcoming) if r]
 
 
-def _point_row(no: int, item: NewsItem, digest_date: date | None, slot: str | None) -> dict:
+def _point_row(no: int, item: NewsItem, digest_date: date | None, slot: str | None, page_url: str | None) -> dict:
     color = _genre_color(item.genre)
     return {
         "type": "box", "layout": "horizontal", "margin": "md", "spacing": "md",
-        "action": _detail_action(item, digest_date, slot),
+        "action": _detail_action(item, digest_date, slot, page_url),
         "contents": [
             {"type": "text", "text": str(no), "size": "sm", "weight": "bold", "color": color, "flex": 0},
             {"type": "box", "layout": "vertical", "contents": [
@@ -511,7 +528,7 @@ def _sub_title(text: str) -> dict:
             "margin": "md"}
 
 
-def _summary_bubble(points: list[NewsItem], heading: str, total: int, digest_date, slot,
+def _summary_bubble(points: list[NewsItem], heading: str, total: int, digest_date, slot, page_url: str | None,
                     has_market: bool, x_usage: dict | None = None,
                     line_quota: dict | None = None, empty_genres: list[str] | None = None) -> dict:
     """1通目の1枚目: 見出し → 今日の要点(→ 警告時のみ残り使用量)。目次は廃止。
@@ -525,7 +542,7 @@ def _summary_bubble(points: list[NewsItem], heading: str, total: int, digest_dat
                          "margin": "md", "wrap": True})
 
     contents += _section_title("今日の要点")
-    contents += [_point_row(i, it, digest_date, slot) for i, it in enumerate(points, 1)]
+    contents += [_point_row(i, it, digest_date, slot, page_url) for i, it in enumerate(points, 1)]
 
     # 残り使用量は警告(残りが少ない)または取得失敗が出た項目だけ表示する(普段の朝は出さない)
     usage_rows = [r for r in (_x_usage_row(x_usage), _line_quota_row(line_quota)) if r is not None]
@@ -708,7 +725,7 @@ def _genre_heading(genre: str, text: str = "") -> list[dict]:
 
 def _title_row(item: NewsItem, action: dict, now: datetime, title_style: dict, **box) -> dict:
     """見出しだけの1件(B1: 新聞風にすっきり)。見出し(2行まで)＋極小の出典・時刻。
-    灰色札・右端の「›」・一覧側の「評価する」は出さない(評価は詳細を開いた先からできる)。行全体タップで詳細。"""
+    灰色札・右端の「›」は出さない。行全体タップで詳細。"""
     contents: list[dict] = [{"type": "text", "text": item.title, "wrap": True, "maxLines": 2, **title_style}]
     meta = _meta_text(item, now)
     if meta:
@@ -795,7 +812,7 @@ def _genre_bubble(genre: str, body: list[dict]) -> dict:
             "body": {"type": "box", "layout": "vertical", "paddingAll": "16px", "contents": body}}
 
 
-def _genre_pages(genre: str, units: list[tuple[str, NewsItem]], total: int, digest_date, slot,
+def _genre_pages(genre: str, units: list[tuple[str, NewsItem]], total: int, digest_date, slot, page_url: str | None,
                  now: datetime, first_room: int | None = None) -> list[Entry]:
     """1ジャンルの (段, 記事) 列を、1通(28000B)に収まるカードに記事単位で分ける(縦に長くてよい)。
     単体で上限を超える記事は切り詰める(_fit_component)。
@@ -816,7 +833,7 @@ def _genre_pages(genre: str, units: list[tuple[str, NewsItem]], total: int, dige
     base = _byte_size(_stack([_genre_bubble(genre, _genre_heading(genre, heading))]))
     # 区切り線のぶん(200B)も残して、1件だけのカードが必ず上限に収まるようにする
     budget = BUBBLE_MAX_BYTES - base - 200
-    comps = [(tier, _fit_component(builders[tier](it, _detail_action(it, digest_date, slot)), budget), it)
+    comps = [(tier, _fit_component(builders[tier](it, _detail_action(it, digest_date, slot, page_url)), budget), it)
              for tier, it in units]
     byte_room = BUBBLE_MAX_BYTES - base - 200
     room = byte_room if first_room is None else first_room - base - 200
@@ -939,7 +956,7 @@ def _note_fits(cars: list[list[Entry]], n: int) -> bool:
     return n == 0 or _fits(cars[-1] if cars else [], [_omit_note(n)])
 
 
-def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, now: datetime,
+def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, page_url: str | None, now: datetime,
                      slots: int) -> list[list[Entry]]:
     """ジャンルごとのカードを slots 通以内のメッセージに割り付ける。
     入りきらないときは通常ニュース(normal)を末尾から削る(残りの多いジャンルから1件ずつ。どのジャンルも
@@ -964,7 +981,7 @@ def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, now:
         for g, us in units.items():
             key = (g, cut[g])
             if key not in cache:
-                cache[key] = _genre_pages(g, us[:len(us) - cut[g]], totals[g], digest_date, slot, now)
+                cache[key] = _genre_pages(g, us[:len(us) - cut[g]], totals[g], digest_date, slot, page_url, now)
             blocks.append(cache[key])
         cars = _pack_genres(blocks, slots)
         # 省略の注記まで入るときだけ1ジャンル1通を採る。注記が入らないのに採ると、二分探索が
@@ -980,11 +997,11 @@ def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, now:
         for g, us in units.items():
             kept = us[:len(us) - cut[g]]
             room = BUBBLE_MAX_BYTES - _byte_size(_stack([e[0] for e in cur])) if cur else None
-            pages = _genre_pages(g, kept, totals[g], digest_date, slot, now, first_room=room)
+            pages = _genre_pages(g, kept, totals[g], digest_date, slot, page_url, now, first_room=room)
             if cur and not _fits(cur, pages[:1]):  # 残りに1件も入らない: 次の通から始める
                 msgs.append(cur)
                 cur = []
-                pages = _genre_pages(g, kept, totals[g], digest_date, slot, now)
+                pages = _genre_pages(g, kept, totals[g], digest_date, slot, page_url, now)
             for i, page in enumerate(pages):
                 if i:
                     msgs.append(cur)
@@ -1027,7 +1044,7 @@ def digest_specs(
     digest_date: date | None = None, market: list[dict] | None = None,
     now: datetime | None = None, schedule: list[dict] | None = None,
     x_usage: dict | None = None, line_quota: dict | None = None, max_messages: int = MAX_MESSAGES,
-    empty_genres: list[str] | None = None,
+    empty_genres: list[str] | None = None, page_url: str | None = None,
 ) -> list[dict]:
     """購読ジャンルの NewsItem 群を配信メッセージ(spec列、最大 max_messages)に変換する。
 
@@ -1036,7 +1053,7 @@ def digest_specs(
     注目決算・決算サプライズ)。マーケットの中身が無ければ要点だけ。
     2通目以降はジャンルごとのカード(grouped の順=genres.toml の順)を縦に積む。
     カードの中は B1(新聞風フラットリスト): 先頭に色文字ジャンル名＋細線、重要(big)=太字 / 通常(small)=細字の2段。
-    どれも見出し(2行まで)と出典だけで、タップで詳細(解説・評価)を開く。
+    どれも見出し(2行まで)と出典だけで、タップでニュースのページのその記事を開く(page_url。None の日だけトークで詳細を返す)。
     - big が0件のジャンルを強制的に big に上げない。
     - 原則1ジャンル=1通。通数が足りない日だけ隣り合う小さいジャンルを1通にまとめる(_pack_genres)。
     - 件数は黙って削らない: 入りきらない分は最後に「ほか N 件は省略」(_genre_carousels)。
@@ -1055,16 +1072,16 @@ def digest_specs(
 
     def layout(slots: int) -> list[list[Entry]]:
         """ジャンルを slots 通に詰める。"""
-        return _genre_carousels(grouped, digest_date, slot, now, slots)
+        return _genre_carousels(grouped, digest_date, slot, page_url, now, slots)
 
     d = digest_date or now.date()
     slot_word = "夜" if slot == "evening" else "朝"
-    heading = f"{d.month}月{d.day}日({_WEEKDAYS[d.weekday()]}) {slot_word}のニュース"
+    heading = edition_heading(d, slot)
     points = _pick_points(grouped)
     alt = f"{slot_word}のニュース｜{(points or next(filter(None, grouped.values())))[0].title}" + (f" ほか{total - 1}件" if total > 1 else "")
     market_card = _market_bubble(market, schedule, now)
 
-    summary = _summary_bubble(points, heading, total, digest_date, slot, market_card is not None,
+    summary = _summary_bubble(points, heading, total, digest_date, slot, page_url, market_card is not None,
                               x_usage=x_usage, line_quota=line_quota, empty_genres=empty_genres)
     cars = layout(max_messages - 1)
     firsts = [summary]
@@ -1103,7 +1120,7 @@ def detail_spec(item: NewsItem, payload: str | None = None) -> dict:
 
     下に「AI解説」のクイックリプライを付ける。payload は詳細タップと同じ記事キー
     (無ければ id)で、押すと postback `explain:<payload>` が来る(onboarding._handle_explain)。
-    続けて評価の「興味あり」「興味なし」(onboarding._handle_feedback)。"""
+    今の配信は見出しからページを開くので、これを返すのは過去に届いたボタンと、ページを作れなかった日だけ。"""
     lines = [f"【{_tag_text(item)}】{item.title}"]
 
     body = item.detail or item.summary
@@ -1127,84 +1144,7 @@ def detail_spec(item: NewsItem, payload: str | None = None) -> dict:
         text = text[:DETAIL_MAX_CHARS] + "…"
     key = payload if payload is not None else str(item.id)
     qr = [_qr("AI解説", f"explain:{key}")]
-    parts = key.split(":")
-    if len(parts) == 4:  # 安定キー(日付:スロット:ジャンル:rank)のときだけ。id 直指定はモック・旧ボタン
-        qr += feedback_quick_reply(":".join(parts[:3] + [title_hash(item.title)]))
     return text_spec(text, qr)
-
-
-def feedback_quick_reply(key: str) -> list[dict]:
-    """「興味あり」「興味なし」のクイックリプライ(postback `fb:<評価キー>:good|bad`。キーは _rate_key と同じ)。"""
-    return [_qr("興味あり", f"fb:{key}:good"), _qr("興味なし", f"fb:{key}:bad")]
-
-
-FEEDBACK_NOTE = "今後の配信の選び方に反映します"
-
-
-def feedback_spec(title: str, key: str) -> dict:
-    """「評価する」への返事: 見出しと「興味あり」「興味なし」のボタンの小さなバブル(reply なので無料)。
-
-    クイックリプライは LINE PC に出ず、グループで誰かが発言すると消えるので、メッセージに残るボタンにする。
-    displayText は付けない(押してもグループのトークに文字を流さない)。"""
-    def button(label: str, verdict: str, style: str) -> dict:
-        return {"type": "button", "style": style, "height": "sm", "flex": 1,
-                "action": {"type": "postback", "label": label, "data": f"fb:{key}:{verdict}"}}
-
-    bubble = {"type": "bubble", "size": "kilo",
-              "body": {"type": "box", "layout": "vertical", "paddingAll": "16px", "contents": [
-                  {"type": "text", "text": "この記事の評価", "size": "xxs", "color": META_COLOR},
-                  {"type": "text", "text": title, "size": "sm", "weight": "bold", "color": TITLE_COLOR,
-                   "wrap": True, "margin": "sm"},
-                  {"type": "text", "text": FEEDBACK_NOTE, "size": "xxs", "color": META_COLOR,
-                   "wrap": True, "margin": "md"},
-                  {"type": "box", "layout": "horizontal", "spacing": "sm", "margin": "md", "contents": [
-                      button("興味あり", "good", "primary"), button("興味なし", "bad", "secondary")]}]}}
-    return {"type": "flex", "alt": f"この記事の評価: {title}"[:ALT_MAX_CHARS], "contents": bubble}
-
-
-def detail_feedback_spec(title: str, key: str, quick_reply: list[dict] | None = None) -> dict:
-    """詳細の2通目に出す評価バブル(B1: 新聞風・控えめ。PC 版 LINE でも押せるボタン)。
-
-    クイックリプライは LINE PC に出ず、グループで誰かが発言すると消えるため、詳細返信(reply=無料)の
-    2通目として控えめなボタン付きバブルを添える。スマホ版でも「AI解説」のクイックリプライが消えないよう
-    最後のメッセージとなるこのバブルに quick_reply を引き継ぐ。displayText は付けない。"""
-    def button(label: str, verdict: str) -> dict:
-        return {"type": "button", "style": "secondary", "height": "sm", "flex": 1,
-                "action": {"type": "postback", "label": label, "data": f"fb:{key}:{verdict}"}}
-
-    short_title = title[:60] + ("…" if len(title) > 60 else "")
-    body_contents: list[dict] = [
-        {"type": "text", "text": f"この記事の評価・{FEEDBACK_NOTE}",
-         "size": "xxs", "color": META_COLOR, "wrap": True},
-    ]
-    if short_title:
-        body_contents.append({"type": "text", "text": short_title, "size": "xs", "color": SUB_COLOR,
-                              "maxLines": 1, "margin": "xs"})
-    body_contents.append({
-        "type": "box", "layout": "horizontal", "spacing": "sm", "margin": "sm",
-        "contents": [button("興味あり", "good"), button("興味なし", "bad")],
-    })
-    bubble = {"type": "bubble", "size": "kilo",
-              "body": {"type": "box", "layout": "vertical", "paddingAll": "14px", "contents": body_contents}}
-    spec: dict = {"type": "flex", "alt": f"この記事の評価: {title}"[:ALT_MAX_CHARS], "contents": bubble}
-    if quick_reply:
-        spec["quick_reply"] = quick_reply
-    return spec
-
-
-def detail_specs(item: NewsItem, payload: str | None = None) -> list[dict]:
-    """詳細タップへの返信メッセージ列(reply なので無料・最大2通)。
-
-    安定キー(日付:スロット:ジャンル:rank)のときは、本文テキストの後に PC 版 LINE でも押せる
-    控えめな評価バブル(detail_feedback_spec)を添え、quick_reply(AI解説・評価)は最後のメッセージへ移す。
-    id 直指定(モック・旧ボタン)のときは本文テキスト1通だけ返す。"""
-    base = detail_spec(item, payload)
-    key = payload if payload is not None else str(item.id)
-    parts = key.split(":")
-    if len(parts) != 4:
-        return [base]
-    fb_key = ":".join(parts[:3] + [title_hash(item.title)])
-    return [text_spec(base["text"]), detail_feedback_spec(item.title, fb_key, quick_reply=base["quick_reply"])]
 
 
 # ---------------------------------------------------------------- SDK 送信

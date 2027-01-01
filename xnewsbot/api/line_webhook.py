@@ -44,10 +44,6 @@ def _normalize(ev) -> dict | None:
 
     if isinstance(ev, JoinEvent):  # ボットがグループ/ルームに参加(user_id 無し)
         return {**base, "kind": "join"}
-    # 記事の評価だけは user_id が来ないグループのメンバーからも受ける(onboarding._handle_feedback)
-    if (not uid and isinstance(ev, PostbackEvent)
-            and (ev.postback.data or "").startswith(("rate:", "fb:"))):
-        return {**base, "kind": "postback", "data": ev.postback.data}
     if not uid:
         return None
     if isinstance(ev, FollowEvent):

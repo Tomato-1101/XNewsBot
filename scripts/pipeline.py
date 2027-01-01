@@ -8,11 +8,13 @@
      [{"title","summary","importance","score","source_idxs"}] にして curated JSON を書く
   3) ingest  : キュレーション結果を DB に取り込む(slot は raw から自動・--slot で上書き可)
        python scripts/pipeline.py ingest --raw /tmp/xnews_raw.json --curated /tmp/xnews_curated.json
-  4) push    : LINE へ送信。定刻配信(全購読者)は --due、今すぐ配信(個人)は --user。
+  4) pages   : 見出しから開く Web ページを作る(LINE が届いた時に開けるよう、送信より前)
+       python scripts/pipeline.py pages --slot morning
+  5) push    : LINE へ送信。定刻配信(全購読者)は --due、今すぐ配信(個人)は --user。
        python scripts/pipeline.py push --due  --slot morning   # 定刻(配信済みにする)
        python scripts/pipeline.py push --user Uxxxx            # 今すぐ(配信済みにしない)
 
-これら1〜4を配信時刻ちょうどに通しで実行するのが ops/deliver.sh(launchd / 今すぐ配信)。
+これら1〜5を配信時刻ちょうどに通しで実行するのが ops/deliver.sh(launchd / 今すぐ配信)。
 収集と送信はこのプログラム、記事の選別・見出し・要約の生成はヘッドレス Claude Code が担う。
 """
 
@@ -35,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlmodel import select  # noqa: E402
 
 from xnewsbot import digest, newsfeeds, xclient  # noqa: E402
-from xnewsbot import articles, feature_tip, feedback, market, schedule, trends, watch  # noqa: E402
+from xnewsbot import articles, feature_tip, market, page, schedule, trends, watch  # noqa: E402
 from xnewsbot import line_client as lc  # noqa: E402
 from xnewsbot.config import get_settings  # noqa: E402
 from xnewsbot.curator import parse_curated  # noqa: E402
@@ -503,18 +505,6 @@ def _fetch_schedule() -> dict:
     return schedule.fetch(jp=jp) if jp else schedule.fetch()
 
 
-def _preferences() -> dict[str, list[dict]]:
-    """読者の評価(興味あり/興味なし)を raw の `preferences` 用に集計する(xnewsbot/feedback.py)。DB は読むだけ。
-    読めなくても収集は続ける(好みなしでキュレーションするだけ)。"""
-    try:
-        init_db()
-        with get_session() as session:
-            return feedback.preferences(session)
-    except Exception as e:
-        print(f"  評価を読めませんでした(好みなしで続行): {type(e).__name__}: {e}", file=sys.stderr)
-        return {"good": [], "bad": []}
-
-
 def _total_balance(keys: list[str]) -> int | None:
     """全鍵の残クレジットのうち「残高が正の鍵」の合計。1つでも取得に失敗したら None。
 
@@ -563,8 +553,6 @@ def _dump_raw(out: dict) -> str:
     for n, (g, titles) in enumerate(rt):
         lines += [f"{d(g)}: ["] + block(titles, last=n == len(rt) - 1)
     lines.append("},")
-    # 古い raw を split し直したときは無いので空で書く(curate_prompt はキーがある前提で読む)
-    lines.append(f'"preferences": {d(out.get("preferences") or {"good": [], "bad": []})},')
     # ジャンルの参考情報(1行1要素)と週のまとめ用の配信履歴(1行1件)。無いジャンルはキーごと無い
     for key in ("genre_context", "recaps"):
         lines.append(f'"{key}": {{')
@@ -740,7 +728,6 @@ def cmd_collect(args) -> None:
            "market": mkt, "schedule": sched["schedule"], "indicator_results": sched["results"],
            "earnings_surprises": sched.get("surprises") or [],
            "recent_titles": _recent_titles(genres, day),
-           "preferences": _preferences(),
            "genre_context": _genre_context(genres),
            "recaps": _recaps(genres, day),
            "genres": cands_by_genre}
@@ -860,7 +847,7 @@ CURATE_GROUPS = [["AI", "オープンモデル", "スタートアップ", "競�
 # 1セッションの方がよい(288KB では問題なく、489KB で文脈があふれ自動圧縮が走った。2026-10-02 実測)。
 SPLIT_MIN_BYTES = 300_000
 _SPLIT_KEEP_KEYS = ("date", "tz", "slot", "market", "schedule", "indicator_results",
-                    "earnings_surprises", "preferences")
+                    "earnings_surprises")
 
 
 def split_raw(raw: dict, whole: bool = False) -> list[dict]:
@@ -939,6 +926,43 @@ def _nothing_new(session, sub: Subscriber, slot: str, day: date) -> bool:
             and has_any_news(session, day, slot))
 
 
+def _due_subscribers(session, slot: str) -> list[tuple[Subscriber, datetime]]:
+    """当該スロットが有効で当日未配信の購読者と、その現地時刻。"""
+    out = []
+    for sub in session.exec(select(Subscriber).where(Subscriber.is_onboarded == True)).all():  # noqa: E712
+        now_local = datetime.now(ZoneInfo(sub.tz))
+        if (resolve_enabled_genres(sub.enabled_genres) and sub.slot_enabled(slot)
+                and sub.last_on(slot) != now_local.date()):
+            out.append((sub, now_local))
+    return out
+
+
+def cmd_pages(args) -> None:
+    """これから配信する人のニュースのページ(xnewsbot/page.py)を作って DB の kv に置く。LINE には送らない。
+
+    LINE が届いた瞬間に開けるよう、ops/deliver.sh が送信の前に呼び、D1 へ先に届ける。"""
+    settings = get_settings()
+    slot = args.slot or slot_for_now(datetime.now(ZoneInfo(settings.default_tz)))
+    init_db()
+    with get_session() as session:
+        if args.user:
+            sub = session.exec(select(Subscriber).where(Subscriber.line_user_id == args.user)).first()
+            if not sub:
+                sys.exit(f"購読者が見つかりません: {args.user}")
+            targets = [(sub, datetime.now(ZoneInfo(sub.tz)))]
+        else:
+            targets = _due_subscribers(session, slot)
+        for sub, now_local in targets:
+            day = date.fromisoformat(args.date) if args.date else now_local.date()
+            # 送る物が無い回は作らない
+            if not has_any_news(session, day, slot):
+                print(f"  ページ: 購読者 {sub.id} は記事なし", file=sys.stderr)
+                continue
+            _url, size = page.build_for(session, sub, day, slot, now_local)  # URL は開ける人を絞る鍵なのでログに出さない
+            print(f"  ページ: 購読者 {sub.id} {day} {slot} {size} バイト", file=sys.stderr)
+    print(f"pages 完了 ({len(targets)} 名)", file=sys.stderr)
+
+
 def cmd_push(args) -> None:
     settings = get_settings()
     if not settings.line_channel_access_token:
@@ -964,17 +988,9 @@ def cmd_push(args) -> None:
             print(f"push 完了 → {args.user} slot={default_slot} ({len(specs)} メッセージ)", file=sys.stderr)
         elif args.due:
             # 定刻配信(deliver.sh から): 当該スロットが有効で当日未配信の全購読者へ。送信後に配信済み記録。
-            subs = session.exec(
-                select(Subscriber).where(Subscriber.is_onboarded == True)  # noqa: E712
-            ).all()
             sent = 0
             failed = 0
-            for sub in subs:
-                now_local = datetime.now(ZoneInfo(sub.tz))
-                if not resolve_enabled_genres(sub.enabled_genres) or not sub.slot_enabled(default_slot):
-                    continue
-                if sub.last_on(default_slot) == now_local.date():
-                    continue
+            for sub, now_local in _due_subscribers(session, default_slot):
                 try:
                     specs = deliver_to_subscriber(
                         session, sub, default_slot, messenger=messenger,
@@ -1118,6 +1134,11 @@ def main() -> None:
     pp.add_argument("--slot", choices=SLOTS, help="省略時は現在時刻から推定")
     pp.add_argument("--date", help="配信するダイジェストの日付 YYYY-MM-DD(省略時は現在日。0時跨ぎ対策)")
 
+    pg = sub.add_parser("pages", help="これから配信する人のニュースのページを作る(LINE には送らない)")
+    pg.add_argument("--user", help="指定ユーザーの分だけ作る(省略時は当日未配信の全購読者)")
+    pg.add_argument("--slot", choices=SLOTS, help="省略時は現在時刻から推定")
+    pg.add_argument("--date", help="ダイジェストの日付 YYYY-MM-DD(省略時は現在日)")
+
     pn = sub.add_parser("pending", help="当日未配信の購読者がいるか(exit 0=いる / 64=いない)")
     pn.add_argument("--slot", choices=SLOTS, help="省略時は現在時刻から推定")
 
@@ -1137,6 +1158,7 @@ def main() -> None:
         "ingest": cmd_ingest,
         "split": cmd_split,
         "merge": cmd_merge,
+        "pages": cmd_pages,
         "push": cmd_push,
         "pending": cmd_pending,
         "alert": cmd_alert,

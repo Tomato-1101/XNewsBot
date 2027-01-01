@@ -4,7 +4,7 @@ X(Twitter)から1日2回(朝・夜)その時点のニュースを集め、**Clau
 **LINE Bot** で配信する。
 
 - **大ニュース**は要約付きで即配信。
-- **そのほか**は見出しのみ一覧 → タップで詳細を返す。
+- **そのほか**は見出しのみ一覧 → タップすると Web ページでその記事が開く（トークには何も送られない）。
 - 受け取るジャンルと朝/夜の配信時刻は、Bot との対話で設定・変更できる。
 - ジャンルは **AI / 株 / 仮想通貨 / テクノロジー / ロボティクス** など。`config/genres.toml` で編集する。
 
@@ -43,6 +43,7 @@ xnewsbot/
   xclient.py      twitterapi.io 読み取り(within_time + クライアント側フィルタ + 再試行)
   curator.py      キュレーションの入出力契約(プロンプト生成 / curated JSON のパース)
   digest.py       ingest(取り込み) / assemble(組み立て)。日×スロット×ジャンル
+  page.py         ニュースのページ(HTML)の組み立てと保存。templates/ に見た目
   line_client.py  LINE メッセージ構築(純粋spec) + 送信(SDK v3)
   onboarding.py   LINE 対話の状態機械(ジャンル → 朝時刻 → 夜時刻 / 設定変更)
   scheduler.py    配信(slot別 catch-up) / 今すぐ配信

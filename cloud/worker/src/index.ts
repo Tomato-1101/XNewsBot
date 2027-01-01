@@ -1,10 +1,12 @@
-// XNewsBot の LINE webhook と定刻の起動(Cron → GitHub Actions)。設計は cloud/DESIGN.md。
+// XNewsBot の LINE webhook・ニュースのページ・定刻の起動(Cron → GitHub Actions)。設計は cloud/DESIGN.md。
 import { handleEvent, hasPendingMorning, normalize } from "./events";
+import { handlePage } from "./page";
 import { type Env, dispatch, verifySignature } from "./line";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/n/")) return handlePage(env, request, url);
     if (request.method !== "POST" || url.pathname !== "/line/callback") {
       return new Response("Not Found", { status: 404 });
     }

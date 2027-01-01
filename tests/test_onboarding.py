@@ -160,6 +160,9 @@ def test_mock_trigger_replies_sample_layout(session, messenger):
     # 先頭は「架空」警告、続いて現行レイアウト(要点の下にマーケットを積んだ1枚 → ジャンルごとの縦長1枚)
     assert specs[0]["type"] == "text" and "架空" in specs[0]["text"]
     first = specs[1]["contents"]
+    # 見出しはどれも見本のページを開く(押してもトークに返事が来ない)
+    from xnewsbot import mockdata, page
+    assert page.page_url(0, mockdata.MOCK_DATE, mockdata.MOCK_SLOT) + "?a=" in str(specs) and "postback" not in str(specs)
     assert specs[1]["type"] == "flex" and first["type"] == "bubble"
     assert len([c for c in first["body"]["contents"] if c.get("type") == "box"]) == 2  # 要点 + マーケット
     assert len(specs) <= 5  # reply 上限内(警告文の分だけジャンルの通数を減らす)

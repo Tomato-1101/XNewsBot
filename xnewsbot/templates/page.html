@@ -1,0 +1,208 @@
+{% macro rows(list) %}
+<dl class="rows">
+  {% for r in list %}
+  <div><dt>{{ r.time }}</dt><dd>{{ r.name }}{% if r.note %}<small>{{ r.note }}</small>{% endif %}</dd></div>
+  {% endfor %}
+</dl>
+{% endmacro %}
+{% macro moves(list) %}
+<dl class="rows moves">
+  {% for r in list %}
+  <div><dt class="{{ r.trend }}">{{ r.move }}</dt><dd>{{ r.name }}{% if r.label or r.note %}<small>{{ r.label }}{% if r.label and r.note %}　{% endif %}{{ r.note }}</small>{% endif %}</dd></div>
+  {% endfor %}
+</dl>
+{% endmacro %}
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{{ script_hash }}'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>{{ heading }}</title>
+<style>
+:root { --bg: #f6f6f3; --ink: #1d2226; --text: #33393e; --sub: #656c72; --line: #dcdcd6; --panel: #ffffff; --accent: #1f5566; --up: #b3261e; --down: #1a5fb4; --gain: #1b6e3c; --bar: 48px; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #16191b; --ink: #eceeee; --text: #ced2d4; --sub: #989fa4; --line: #2f3437; --panel: #1e2224; --accent: #86c0d1; --up: #f0908a; --down: #8ab8f2; --gain: #7cc795; }
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: calc(var(--bar) + 8px); -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", sans-serif; overflow-wrap: anywhere; }
+h1, h2, h3, p, dl, dd, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+a { color: var(--accent); text-underline-offset: 3px; }
+button { font: inherit; }
+summary { list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+small { display: block; font-size: 13px; line-height: 1.6; color: var(--sub); }
+
+.bar { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line); }
+.bar-in, main, footer { width: 100%; max-width: 680px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
+.bar-in { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: var(--bar); }
+h1 { font-size: 16px; line-height: 1.4; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#menu > summary { display: flex; align-items: center; min-height: 44px; padding: 0 4px 0 12px; font-size: 14px; color: var(--accent); white-space: nowrap; }
+#menu > summary::after, .more > summary::after { content: ""; width: 7px; height: 7px; margin: -4px 4px 0 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); flex: none; }
+#menu[open] > summary::after, .more[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+#menu ul { position: absolute; left: 0; right: 0; top: 100%; max-height: calc(100vh - 80px); overflow-y: auto; background: var(--panel); border-bottom: 1px solid var(--line); }
+#menu li { max-width: 680px; margin: 0 auto; padding: 0 16px; }
+#menu a { display: flex; justify-content: space-between; align-items: center; min-height: 44px; font-size: 16px; color: var(--ink); text-decoration: none; border-top: 1px solid var(--line); }
+#menu li:first-child a { border-top: 0; }
+#menu a span { font-size: 13px; color: var(--sub); }
+
+.notice { margin-top: 16px; font-size: 14px; color: var(--up); white-space: pre-line; }
+.lead { margin-top: 16px; font-size: 14px; color: var(--sub); }
+section { padding-top: 32px; }
+h2 { padding-bottom: 8px; font-size: 20px; line-height: 1.4; color: var(--ink); border-bottom: 2px solid var(--ink); }
+h3 { padding-top: 16px; font-size: 14px; line-height: 1.6; color: var(--sub); }
+
+.market { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; font-variant-numeric: tabular-nums; }
+.market div { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.market dt { font-size: 13px; line-height: 1.6; color: var(--sub); }
+.market dd { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; column-gap: 8px; line-height: 1.5; color: var(--ink); }
+.market dd span { font-size: 14px; }
+.up { color: var(--up); }
+.down { color: var(--down); }
+.flat { color: var(--sub); }
+.moves .up { color: var(--gain); }
+.moves .down { color: var(--up); }
+.rows div { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.rows dt { flex: 0 0 72px; font-size: 14px; line-height: 1.7; font-variant-numeric: tabular-nums; }
+.rows dd { flex: 1; min-width: 0; font-size: 14px; line-height: 1.7; color: var(--ink); }
+.more > summary { display: flex; align-items: center; min-height: 44px; font-size: 14px; color: var(--accent); }
+.fold { border-bottom: 1px solid var(--line); }
+.fold[open] { padding-bottom: 16px; }
+.note { padding-top: 8px; font-size: 13px; line-height: 1.6; color: var(--sub); }
+
+.story { border-bottom: 1px solid var(--line); }
+.story > summary { display: flex; gap: 12px; align-items: flex-start; min-height: 56px; padding: 12px 0; }
+.story > summary div { flex: 1; min-width: 0; }
+.story > summary::after { content: ""; flex: none; width: 8px; height: 8px; margin: 7px 4px 0 0; border: solid var(--sub); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.story[open] > summary::after { margin-top: 12px; transform: rotate(225deg); }
+.story .title { line-height: 1.55; color: var(--ink); }
+.story.big .title { font-weight: 700; }
+.body { padding-bottom: 16px; }
+.body p { white-space: pre-line; }
+.body p + p { padding-top: 12px; }
+.score { font-size: 14px; font-weight: 700; color: var(--accent); }
+.src { display: flex; flex-wrap: wrap; column-gap: 16px; padding-top: 12px; font-size: 14px; line-height: 1.6; }
+.src a, .src span { display: inline-block; min-width: 44px; padding: 11px 0; }
+.acts { display: flex; justify-content: space-between; gap: 12px; }
+.acts button { min-height: 44px; padding: 0 16px; font-size: 14px; color: var(--accent); background: transparent; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.acts button:active { background: var(--line); }
+.acts button:disabled { color: var(--sub); cursor: default; }
+.acts .close { margin-left: auto; color: var(--text); }
+.status:empty { display: none; }
+.status { padding: 0 0 12px; font-size: 14px; color: var(--sub); }
+.explain-text { margin: 0 0 16px; padding: 12px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; white-space: pre-line; }
+footer { padding-top: 32px; padding-bottom: 48px; font-size: 13px; line-height: 1.7; color: var(--sub); }
+[hidden] { display: none !important; }
+@media (hover: hover) { .story > summary:hover .title, #menu a:hover { color: var(--accent); } }
+</style>
+</head>
+<body>
+{% set has_market = market or schedule or earnings or surprises %}
+<header class="bar">
+  <div class="bar-in">
+    <h1>{{ heading }}</h1>
+    <details id="menu">
+      <summary>ジャンル</summary>
+      <ul>
+        {% if has_market %}
+        <li><a href="#market">市況と予定</a></li>
+        {% endif %}
+        {% for s in sections %}
+        <li><a href="#g-{{ loop.index }}">{{ s.label }}<span>{{ s.articles|length }}件</span></a></li>
+        {% endfor %}
+      </ul>
+    </details>
+  </div>
+</header>
+<main>
+  {% if notice %}
+  <p class="notice">{{ notice }}</p>
+  {% endif %}
+  <p class="notice" id="missing" hidden>ニュースが配信し直されたため、選んだ記事はこのページにありません。</p>
+  <p class="lead">全{{ total }}件。見出しを押すと、その場で本文が開きます。</p>
+  {% if has_market %}
+  <section id="market">
+    <h2>市況と予定</h2>
+    {% if market %}
+    <h3>市況（前日終値）</h3>
+    <dl class="market">
+      {% for m in market %}
+      <div><dt>{{ m.label }}</dt><dd>{{ m.value }}<span class="{{ m.trend }}">{{ m.change }}</span></dd></div>
+      {% endfor %}
+    </dl>
+    {% if has_crypto %}
+    <p class="note">仮想通貨は直近値・24時間比</p>
+    {% endif %}
+    {% endif %}
+    {% if schedule %}
+    <h3>今日の予定</h3>
+    {{ rows(schedule) }}
+    {% endif %}
+    {% if surprises %}
+    {% for c in surprises %}
+    <h3>決算サプライズ（{{ c.title }}）</h3>
+    {{ moves(c.rows) }}
+    {% if c.rest %}
+    <details class="more"><summary>ほか {{ c.rest|length }} 件</summary>{{ moves(c.rest) }}</details>
+    {% endif %}
+    {% endfor %}
+    {% endif %}
+    {% if earnings %}
+    <details class="more fold" id="earnings">
+      <summary>決算予定（{{ earnings_count }}社）</summary>
+      {% for c in earnings %}
+      <h3>{{ c.title }}</h3>
+      {{ rows(c.rows) }}
+      {% if c.rest %}
+      <details class="more"><summary>ほか {{ c.rest|length }} 社</summary>{{ rows(c.rest) }}</details>
+      {% endif %}
+      {% endfor %}
+    </details>
+    {% endif %}
+  </section>
+  {% endif %}
+  {% for s in sections %}
+  <section id="g-{{ loop.index }}">
+    <h2>{{ s.label }}</h2>
+    {% for a in s.articles %}
+    <details class="story{{ ' big' if a.big }}" id="a-{{ a.id }}">
+      <summary><div><span class="title">{{ a.title }}</span>{% if a.meta %}<small>{{ a.meta }}</small>{% endif %}</div></summary>
+      <div class="body">
+        {% if a.score is not none %}
+        <p class="score">知っておくべき重要度 {{ a.score }}/10</p>
+        {% endif %}
+        {% if a.lead %}
+        <p>{{ a.lead }}</p>
+        {% endif %}
+        {% if a.body %}
+        <p>{{ a.body }}</p>
+        {% endif %}
+        {% if a.sources %}
+        <div class="src"><span>元の記事</span>{% for src in a.sources %}{% if src.url %}<a href="{{ src.url }}" rel="noopener noreferrer">{{ src.name }}</a>{% else %}<span>{{ src.name }}</span>{% endif %}{% endfor %}</div>
+        {% endif %}
+        <div data-explain="{{ a.id }}">
+          <p class="status" role="status"></p>
+          <div class="explain-text" hidden></div>
+          <div class="acts"><button type="button">AIにくわしく解説させる</button><button type="button" class="close" data-close>閉じる</button></div>
+        </div>
+      </div>
+    </details>
+    {% endfor %}
+  </section>
+  {% endfor %}
+</main>
+<footer>
+  {% for n in notes %}
+  <p>{{ n }}</p>
+  {% endfor %}
+  <p>{{ disclaimer }}</p>
+</footer>
+<script>{{ script|safe }}</script>
+</body>
+</html>

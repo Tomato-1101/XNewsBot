@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
-from xnewsbot import explain, feedback, onboarding  # noqa: E402
+from xnewsbot import explain, onboarding, page  # noqa: E402
 from xnewsbot import line_client as lc  # noqa: E402
 from xnewsbot.genres import ALIASES, ENABLED_KEYS, GENRE_KEYS, GENRES, SELECTABLE_KEYS  # noqa: E402
 from xnewsbot.models import NewsItem, Subscriber  # noqa: E402
@@ -93,21 +94,9 @@ for it in ITEMS:
     add("_tag_text", {"item": it}, lc._tag_text(item))
     for p in PAYLOADS:
         add("detail_spec", {"item": it, "payload": p}, lc.detail_spec(item, p))
-        add("detail_specs", {"item": it, "payload": p}, lc.detail_specs(item, p))
-
-add("feedback_quick_reply", {"key": "20261119:morning:AI:abcd1234"}, lc.feedback_quick_reply("20261119:morning:AI:abcd1234"))
-for title in ("", "見出し", "長" * 60, "長" * 61, "長" * 500, "😀" * 65):
-    add("detail_feedback_spec",
-        {"title": title, "key": "20261119:morning:AI:abcd1234",
-         "quick_reply": [{"label": "AI解説", "data": "explain:20261119:morning:AI:0"}]},
-        lc.detail_feedback_spec(title, "20261119:morning:AI:abcd1234",
-                                quick_reply=[{"label": "AI解説", "data": "explain:20261119:morning:AI:0"}]))
-for title in ("見出し", "長" * 500, "😀" * 450):
-    add("feedback_spec", {"title": title, "key": "20261119:morning:AI:abcd1234"},
-        lc.feedback_spec(title, "20261119:morning:AI:abcd1234"))
 
 for title in ("", "見出しA", "絵文字😀の記事", "a b\nc"):
-    add("title_hash", {"title": title}, feedback.title_hash(title))
+    add("title_hash", {"title": title}, lc.title_hash(title))
 
 add("line_text", {"title": "見出し", "text": "【何が起きたか】\n本文"}, explain.line_text("見出し", "【何が起きたか】\n本文"))
 
@@ -118,9 +107,8 @@ for text in ("7:30", "7：30", "7時30分", "7時", "0730", "７：３０", " 23
 
 # 送信時の変換(spec → LINE のメッセージ)は SDK のモデルを通した結果と比べる
 for spec in (lc.text_spec("素のテキスト"), lc.menu_spec(), lc.genre_select_spec(["AI"]),
-             lc.feedback_spec("見出し", "20261119:morning:AI:abcd1234"),
-             lc.detail_feedback_spec("見出し", "20261119:morning:AI:abcd1234",
-                                     quick_reply=[{"label": "AI解説", "data": "explain:20261119:morning:AI:0"}])):
+             {"type": "flex", "alt": "代替", "contents": {"type": "bubble", "body": {
+                 "type": "box", "layout": "vertical", "contents": [{"type": "text", "text": "本文"}]}}}):
     add("to_message", {"spec": spec}, lc._spec_to_message(spec).to_dict())
 
 out = {
@@ -128,6 +116,10 @@ out = {
                "labels": {k: GENRES[k]["label"] for k in GENRE_KEYS},
                "selectable": SELECTABLE_KEYS, "aliases": ALIASES},
     "cases": cases,
+    # ページの URL の署名と kv の値の形(test/page.test.ts が Worker で開けることを確かめる)
+    "page": {"secret": "test-secret", "sig": page._sig("test-secret", 1, date(2026, 11, 19), "morning"),
+             "key": page.kv_key(1, date(2026, 11, 19), "morning"), "value": page.pack("<p>日本語😀のページ</p>"),
+             "html": "<p>日本語😀のページ</p>"},
 }
 Path(__file__).with_name("golden.json").write_text(
     json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")

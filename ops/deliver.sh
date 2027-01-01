@@ -444,6 +444,27 @@ fi
 #  日付は YYYY-MM-DD で空白を含まないためクォートなし展開で安全)
 DDATE=$("$PY" -c "import json,sys; print(json.load(open(sys.argv[1]))['date'])" "$RAW" 2>/dev/null)
 DATE_OPT=""; [ -n "$DDATE" ] && DATE_OPT="--date $DDATE"
+# 見出しを押すと開く Web ページを作り、LINE より先に D1 へ届ける(届いた瞬間に押しても開けるように)。
+# D1 へ書く鍵はここでは持たない。クラウドでは外側(cloud/actions/lib.sh の sync_loop)が依頼ファイルを見て同期する。
+# 失敗・時間切れでも LINE は送る(ページは push が作り直し、最後の同期で少し遅れて開けるようになる)。
+prepare_pages() {
+  local who="" n
+  [ "$MODE" = user ] && who="--user $USER_ID"
+  if ! "$PY" scripts/pipeline.py pages --slot "$SLOT" $who $DATE_OPT >> "$LOG" 2>&1; then
+    log "ニュースのページを先に作れず。送信時に作り直す"; return 0
+  fi
+  [ -n "${XNEWS_SYNC_DIR:-}" ] || return 0
+  rm -f "$XNEWS_SYNC_DIR/done"
+  : > "$XNEWS_SYNC_DIR/request"
+  for ((n = 0; n < ${XNEWS_SYNC_WAIT:-120}; n++)); do
+    if [ -s "$XNEWS_SYNC_DIR/done" ]; then
+      log "ページの先行同期: $(cat "$XNEWS_SYNC_DIR/done") (${n}s)"; return 0
+    fi
+    sleep 1
+  done
+  log "ページの先行同期が終わらないまま送信へ進む"
+}
+[ "$MODE" = refresh ] || prepare_pages
 LAST_FAIL="LINE送信失敗(通信障害・月間上限・宛先設定等をログで確認)"
 case "$MODE" in
   user)

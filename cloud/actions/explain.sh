@@ -12,4 +12,4 @@ esac
 
 pull_or_die
 "$PY" scripts/run_explain.py --id "$ID"
-finish $?
+finish $? no-mock
