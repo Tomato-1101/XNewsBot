@@ -5,7 +5,8 @@
 
 クラウドでは Worker が「テスト」に返事をするが、レイアウトは Python(line_client.digest_specs)にしか無い。
 Actions が毎回ここで描き直して kv に置き、Worker はそれをそのまま reply する(=配信と同じ見た目になる)。
-モックの行は使い捨てのメモリ DB に入れる(本物の表に架空の記事を混ぜない)。DB_PATH に書くのは kv の1行だけ。
+モックの行は使い捨てのメモリ DB に入れる(本物の表に架空の記事を混ぜない)。DB_PATH に書くのは kv の2行だけ
+(返事のメッセージと、その「全部読む」で開くページ)。
 """
 from __future__ import annotations
 
@@ -16,45 +17,43 @@ import sqlite3
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlmodel import Session, SQLModel, create_engine  # noqa: E402
 
 from xnewsbot import line_client as lc  # noqa: E402
-from xnewsbot import mockdata  # noqa: E402
+from xnewsbot import mockdata, page  # noqa: E402
 
 KV_KEY = "mock_specs"
-KV_DDL = ("CREATE TABLE IF NOT EXISTS kv (key VARCHAR NOT NULL PRIMARY KEY, value TEXT NOT NULL, "
-          "updated_at VARCHAR NOT NULL)")
 
 
-def render() -> list[dict]:
-    """「テスト」への返事(onboarding._try_command と同じ組み立て)を、LINE API にそのまま渡せる形で返す。"""
+def render() -> tuple[list[dict], str]:
+    """「テスト」への返事(onboarding._try_command と同じ組み立て。LINE API にそのまま渡せる形)と、開くページの HTML。"""
     engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(engine)
+    d, slot = mockdata.MOCK_DATE, mockdata.MOCK_SLOT
     with Session(engine) as session:
         grouped = mockdata.get_or_seed(session)
         specs = [lc.text_spec(mockdata.WARNING)] + lc.digest_specs(
-            grouped, greeting=False, market=mockdata.MOCK_MARKET, schedule=mockdata.MOCK_SCHEDULE,
-            x_usage=mockdata.MOCK_X_USAGE, line_quota=mockdata.MOCK_LINE_QUOTA,
-            # 先頭の警告文と合わせて reply の上限(5通)に収める
-            max_messages=lc.MAX_MESSAGES - 1)
+            grouped, slot=slot, digest_date=d, page_url=page.page_url(0, d, slot),
+            x_usage=mockdata.MOCK_X_USAGE, line_quota=mockdata.MOCK_LINE_QUOTA)
+        html = page.render(grouped, d=d, slot=slot, now=datetime(d.year, d.month, d.day, 8, tzinfo=ZoneInfo(lc.DEFAULT_TZ)),
+                           market=mockdata.MOCK_MARKET, schedule=mockdata.MOCK_SCHEDULE, notice=mockdata.WARNING)
     # 送信時と同じ変換(SDK のモデル)を通す。Worker 側に spec の解釈を二重に持たせないため
-    return [lc._spec_to_message(s).to_dict() for s in specs]
+    return [lc._spec_to_message(s).to_dict() for s in specs], html
 
 
-def save(db: Path, messages: list[dict]) -> int:
-    value = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
+def save(db: Path, key: str, value: str) -> int:
     con = sqlite3.connect(db)
     try:
-        con.execute(KV_DDL)
-        row = con.execute("SELECT value FROM kv WHERE key=?", (KV_KEY,)).fetchone()
-        if row is not None and row[0] == value:
-            return len(value.encode())   # 同じ見た目なら書かない(毎回の D1 への書き込みを増やさない)
-        con.execute("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)",
-                    (KV_KEY, value, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
-        con.commit()
+        con.execute(page.KV_DDL)
+        row = con.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        if row is None or row[0] != value:   # 同じ見た目なら書かない(毎回の D1 への書き込みを増やさない)
+            con.execute("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)",
+                        (key, value, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
+            con.commit()
     finally:
         con.close()
     return len(value.encode())
@@ -67,9 +66,12 @@ def main() -> int:
     if not a.db:
         print("render_mock: DB_PATH(または --db)を指定してください", file=sys.stderr)
         return 2
-    messages = render()
-    size = save(Path(a.db).expanduser(), messages)
-    print(f"render_mock: {len(messages)} 通 {size} バイトを kv[{KV_KEY}] に保存")
+    db = Path(a.db).expanduser()
+    messages, html = render()
+    size = save(db, KV_KEY, json.dumps(messages, ensure_ascii=False, separators=(",", ":")))
+    page_key = page.kv_key(0, mockdata.MOCK_DATE, mockdata.MOCK_SLOT)
+    page_size = save(db, page_key, page.pack(html))
+    print(f"render_mock: {len(messages)} 通 {size} バイトを kv[{KV_KEY}]、ページ {page_size} バイトを kv[{page_key}] に保存")
     return 0
 
 

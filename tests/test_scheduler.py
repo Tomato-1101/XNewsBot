@@ -4,7 +4,9 @@ import json
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from xnewsbot import digest, scheduler
+from sqlalchemy import text
+
+from xnewsbot import digest, page, scheduler
 from xnewsbot.curator import parse_curated
 from xnewsbot.models import Subscriber
 
@@ -115,20 +117,24 @@ def test_deliver_to_subscriber_from_db(session, messenger):
     assert "flex" in [s["type"] for s in specs]
 
 
-def test_deliver_shows_empty_note_only_when_digest_exists_with_no_items(session, messenger):
+def _page(session, sub, d=D, slot="morning") -> str:
+    """kv に置かれたページの HTML。"""
+    [value] = session.execute(text("SELECT value FROM kv WHERE key = :k"), {"k": page.kv_key(sub.id, d, slot)}).one()
+    return page.unpack(value)
+
+
+def test_page_shows_empty_note_only_when_digest_exists_with_no_items(session, messenger):
     digest.ingest_curated(session, "AI", D, "morning", parse_curated(curated_items(1, 1)), make_tweets(3))
     sub = _onboarded(line_user_id="U8", enabled_genres=["AI", "競合"])
     session.add(sub)
     session.commit()
     now = datetime(2026, 6, 8, 8, 0, tzinfo=JST)
     # 競合のダイジェストがまだ無い(未収集)ときは出さない
-    specs = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, now_local=now,
-                                            mark_delivered=False)
-    assert "新しい動きなし" not in json.dumps(specs, ensure_ascii=False)
+    scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, now_local=now, mark_delivered=False)
+    assert "新しい動きなし" not in _page(session, sub)
     digest.ingest_curated(session, "競合", D, "morning", [], [])
-    specs = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, now_local=now)
-    assert "競合 新しい動きなし" in json.dumps(specs[0], ensure_ascii=False)
-    assert "新しい動きなし" not in json.dumps(specs[1:], ensure_ascii=False)
+    scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, now_local=now)
+    assert "競合: 新しい動きなし" in _page(session, sub)
 
 
 def test_deliver_to_subscriber_explicit_digest_date(session, messenger):
@@ -218,52 +224,27 @@ def test_save_and_get_market_replaces_same_slot(session):
     assert digest.get_market(session, D, "morning") == m2
 
 
-def test_deliver_to_subscriber_includes_market(session, messenger):
-    import json
-
-    digest.ingest_curated(session, "AI", D, "morning",
-                          parse_curated(curated_items(1, 1)), make_tweets(3))
+def test_deliver_builds_page_then_sends_one_message_linking_to_it(session, messenger):
+    """市況・予定・本文はページに入り、LINE はその URL を開く1通だけ。別の枠・過ぎた予定は混ざらない。"""
+    digest.ingest_curated(session, "AI", D, "morning", parse_curated(curated_items(1, 1)), make_tweets(3))
     digest.save_market(session, D, "morning", [
         {"key": "nikkei", "label": "日経平均", "close": 45000.0, "change": 100.0,
          "change_pct": 0.22, "asof": "2026-06-05", "kind": "index"}])
+    ev = {"kind": "indicator", "country": "US", "result": "", "importance": 5, "forecast": "", "previous": ""}
+    digest.save_schedule(session, D, "morning", [
+        dict(ev, at="2026-06-08T21:30:00+09:00", time_label="21:30", name="米 雇用統計", forecast="12.0万人"),
+        dict(ev, at="2026-06-08T07:00:00+09:00", time_label="07:00", name="過ぎた指標")])
+    digest.save_schedule(session, D, "evening", [dict(ev, at=None, time_label="未定", name="夜スロットの予定")])
     sub = _onboarded(line_user_id="U11")
     session.add(sub)
     session.commit()
-    session.refresh(sub)
-    now = datetime(2026, 6, 8, 8, 0, tzinfo=JST)
-    specs = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger,
-                                            now_local=now, mark_delivered=False)
-    blob = json.dumps(specs, ensure_ascii=False)
-    assert "市況（前日終値）" in blob and "45,000" in blob and "+0.22%" in blob
-    assert specs[0]["alt"].startswith("朝のニュース｜大ニュース0")
-
-
-def test_deliver_to_subscriber_includes_schedule(session, messenger):
-    """当日・当スロットの「今日の予定」を要点バブルに渡す(配信時刻より前の予定は出さない)。"""
-    import json
-
-    digest.ingest_curated(session, "AI", D, "morning",
-                          parse_curated(curated_items(1, 1)), make_tweets(3))
-    ev = {"kind": "indicator", "country": "US", "result": "", "importance": 5}
-    digest.save_schedule(session, D, "morning", [
-        dict(ev, at="2026-06-08T21:30:00+09:00", time_label="21:30",
-             name="米 雇用統計（非農業部門雇用者数）", forecast="12.0万人", previous="14.2万人"),
-        dict(ev, at="2026-06-08T07:00:00+09:00", time_label="07:00",
-             name="過ぎた指標", forecast="", previous=""),
-    ])
-    digest.save_schedule(session, D, "evening", [
-        dict(ev, at=None, time_label="未定", name="夜スロットの予定", forecast="", previous="")])
-    sub = _onboarded(line_user_id="U12")
-    session.add(sub)
-    session.commit()
-    session.refresh(sub)
-    now = datetime(2026, 6, 8, 8, 0, tzinfo=JST)
-    specs = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger,
-                                            now_local=now, mark_delivered=False)
-    blob = json.dumps(specs[0], ensure_ascii=False)
-    assert "今日の予定" in blob and "米 雇用統計（非農業部門雇用者数）" in blob
-    assert "予想 12.0万人｜前回 14.2万人" in blob
-    assert "過ぎた指標" not in blob and "夜スロットの予定" not in blob
+    specs = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, mark_delivered=False,
+                                            now_local=datetime(2026, 6, 8, 8, 0, tzinfo=JST))
+    assert messenger.pushes == [("U11", specs)] and len(specs) == 1
+    assert page.page_url(sub.id, D, "morning") in json.dumps(specs)
+    html = _page(session, sub)
+    assert "45,000" in html and "+0.22%" in html and "米 雇用統計" in html and "予想 12.0万人" in html
+    assert "過ぎた指標" not in html and "夜スロットの予定" not in html and "大ニュース0" in html
 
 
 def test_save_get_x_usage_does_not_overwrite_with_none(session):

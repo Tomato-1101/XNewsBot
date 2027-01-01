@@ -52,12 +52,7 @@ export interface Item {
 }
 
 const QUICK_REPLY_MAX = 13;
-const ALT_MAX_CHARS = 400;
 const DETAIL_MAX_CHARS = 4800;
-const TITLE_COLOR = "#111111";
-const SUB_COLOR = "#888888";
-const META_COLOR = "#999999";
-const FEEDBACK_NOTE = "今後の配信の選び方に反映します";
 export const SLOT_LABEL: Record<string, string> = { morning: "朝", evening: "夜" };
 
 /** Python の s[:n] と同じ切り方(文字数は UTF-16 の単位ではなくコードポイントで数える)。 */
@@ -154,11 +149,7 @@ export function sourceName(s: Record<string, unknown>): string {
   return s.kind === "news" ? author : `@${author}`;
 }
 
-export function feedbackQuickReply(key: string): QuickReply[] {
-  return [qr("興味あり", `fb:${key}:good`), qr("興味なし", `fb:${key}:bad`)];
-}
-
-export async function detailSpec(item: Item, payload: string | null = null): Promise<TextSpec> {
+export function detailSpec(item: Item, payload: string | null = null): TextSpec {
   const lines = [`【${tagText(item)}】${item.title}`];
   const body = item.detail || item.summary;
   if (body) lines.push("", body);
@@ -177,78 +168,16 @@ export async function detailSpec(item: Item, payload: string | null = null): Pro
   let text = lines.join("\n");
   if (codePoints(text) > DETAIL_MAX_CHARS) text = cut(text, DETAIL_MAX_CHARS) + "…";
   const key = payload ?? String(item.id);
-  const out = [qr("AI解説", `explain:${key}`)];
-  const parts = key.split(":");
-  // 安定キー(日付:スロット:ジャンル:rank)のときだけ評価ボタンを付ける。id 直指定はモック・旧ボタン
-  if (parts.length === 4) {
-    out.push(...feedbackQuickReply([...parts.slice(0, 3), await titleHash(item.title)].join(":")));
-  }
-  return textSpec(text, out);
-}
-
-export function feedbackSpec(title: string, key: string): FlexSpec {
-  const button = (label: string, verdict: string, style: string) => ({
-    type: "button", style, height: "sm", flex: 1,
-    action: { type: "postback", label, data: `fb:${key}:${verdict}` },
-  });
-  const bubble = {
-    type: "bubble", size: "kilo",
-    body: {
-      type: "box", layout: "vertical", paddingAll: "16px", contents: [
-        { type: "text", text: "この記事の評価", size: "xxs", color: META_COLOR },
-        { type: "text", text: title, size: "sm", weight: "bold", color: TITLE_COLOR, wrap: true, margin: "sm" },
-        { type: "text", text: FEEDBACK_NOTE, size: "xxs", color: META_COLOR, wrap: true, margin: "md" },
-        {
-          type: "box", layout: "horizontal", spacing: "sm", margin: "md",
-          contents: [button("興味あり", "good", "primary"), button("興味なし", "bad", "secondary")],
-        },
-      ],
-    },
-  };
-  return { type: "flex", alt: cut(`この記事の評価: ${title}`, ALT_MAX_CHARS), contents: bubble };
-}
-
-export function detailFeedbackSpec(title: string, key: string, quickReply: QuickReply[] | null = null): FlexSpec {
-  const button = (label: string, verdict: string) => ({
-    type: "button", style: "secondary", height: "sm", flex: 1,
-    action: { type: "postback", label, data: `fb:${key}:${verdict}` },
-  });
-  const chars = Array.from(title);
-  const shortTitle = chars.length > 60 ? chars.slice(0, 60).join("") + "…" : title;
-  const bodyContents: unknown[] = [
-    { type: "text", text: `この記事の評価・${FEEDBACK_NOTE}`, size: "xxs", color: META_COLOR, wrap: true },
-  ];
-  if (shortTitle) {
-    bodyContents.push({ type: "text", text: shortTitle, size: "xs", color: SUB_COLOR, maxLines: 1, margin: "xs" });
-  }
-  bodyContents.push({
-    type: "box", layout: "horizontal", spacing: "sm", margin: "sm",
-    contents: [button("興味あり", "good"), button("興味なし", "bad")],
-  });
-  const bubble = {
-    type: "bubble", size: "kilo",
-    body: { type: "box", layout: "vertical", paddingAll: "14px", contents: bodyContents },
-  };
-  const spec: FlexSpec = { type: "flex", alt: cut(`この記事の評価: ${title}`, ALT_MAX_CHARS), contents: bubble };
-  if (quickReply?.length) spec.quick_reply = quickReply;
-  return spec;
-}
-
-export async function detailSpecs(item: Item, payload: string | null = null): Promise<Spec[]> {
-  const base = await detailSpec(item, payload);
-  const key = payload ?? String(item.id);
-  const parts = key.split(":");
-  if (parts.length !== 4) return [base];
-  const fbKey = [...parts.slice(0, 3), await titleHash(item.title)].join(":");
-  return [textSpec(base.text), detailFeedbackSpec(item.title, fbKey, base.quick_reply)];
+  return textSpec(text, [qr("AI解説", `explain:${key}`)]);
 }
 
 export function helpSpec(): TextSpec {
   return textSpec(
     "【XNewsBotの使い方】\n" +
       "毎日、設定した時間に X(Twitter)やニュースから集めた記事をお届けします。\n" +
-      "・1通目: 今日の要点・市況（仮想通貨を含む）・今日の予定（経済指標や決算など）\n" +
-      "・2通目から: ジャンルごとのニュース見出し（重要=太字／通常=細字）。見出しをタップすると詳細・評価・AI解説が出ます\n" +
+      "・届くのは1通だけです。今日の要点と「全部読む」ボタンが付いています\n" +
+      "・押すとニュースのページが開きます。見出しを押すと、その場で本文が開きます（トークには何も送られません）\n" +
+      "・市況・今日の予定・決算・AI解説もページにあります\n" +
       "・3本柱は「マーケット」「実用AI」「テック・ロボ」です\n\n" +
       "「メニュー」と送ると、ジャンルや朝/夜の時刻をいつでも変更できます。",
     menuQuickReply(),

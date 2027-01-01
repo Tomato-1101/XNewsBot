@@ -8,6 +8,8 @@ import tempfile
 # アプリ起動(TestClient)の init_db が本番 xnewsbot.db に CREATE/ALTER しないよう、
 # 最初の get_engine() より前に DB の場所をテスト用の一時ファイルへ向ける。
 os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(prefix="xnewsbot-test-"), "test.db")
+# ニュースのページの URL の署名に使う(本物の鍵は使わない)
+os.environ["LINE_CHANNEL_SECRET"] = "test-secret"
 
 import pytest
 from sqlmodel import Session, SQLModel, create_engine

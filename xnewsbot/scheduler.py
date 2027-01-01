@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from sqlmodel import Session, select
 
-from . import digest
+from . import digest, page
 from . import line_client as lc
 from .config import Settings, get_settings
 from .db import get_session
@@ -88,7 +88,6 @@ def deliver_to_subscriber(
     *,
     messenger,
     now_local: datetime | None = None,
-    greeting: bool = True,
     mark_delivered: bool = True,
     digest_date: date | None = None,
     skip_if_empty: bool = False,
@@ -112,17 +111,13 @@ def deliver_to_subscriber(
     # 収集に失敗した日に、今日のTipsだけを送って「配信済み」にしない
     if skip_if_empty and not has_any_news(session, local_date, slot):
         return []
-    # 今日のダイジェストはあるが0件だったジャンル(empty_note のあるものは1通目に「新しい動きなし」等を1行出す)
-    empty_genres = [g for g, items in grouped.items()
-                    if not items and digest.get_genre_digest(session, g, local_date, slot)]
-    market = digest.get_market(session, local_date, slot)
-    schedule = digest.get_schedule(session, local_date, slot)
+    # 読む本体は Web ページ。定刻配信では pipeline.py pages が先に作って届けてあり、ここは同じ場所に作り直すだけ
+    page_url, _size = page.build_for(session, sub, local_date, slot, now_local)
     x_usage = digest.get_x_usage(session, local_date, slot)
     fetch_quota = getattr(messenger, "fetch_quota", None)
     line_quota = fetch_quota(sub.push_target) if fetch_quota else None
-    specs = lc.digest_specs(grouped, greeting=greeting, slot=slot, digest_date=local_date,
-                            market=market, now=now_local, schedule=schedule, x_usage=x_usage,
-                            line_quota=line_quota, empty_genres=empty_genres)
+    specs = lc.digest_specs(grouped, slot=slot, digest_date=local_date, page_url=page_url,
+                            x_usage=x_usage, line_quota=line_quota)
     messenger.push(sub.push_target, specs)  # push_to(グループ等)があればそこへ、無ければ1:1
     if mark_delivered:
         sub.set_last_on(slot, local_date)

@@ -3,8 +3,8 @@
 import { SELECTABLE_KEYS, canonicalGenre, genreLabel, resolveEnabledGenres } from "./genres";
 import { type Env, dispatch, fetchLimitUsed, memberCount, reply, replyMessages } from "./line";
 import {
-  type Item, SLOT_LABEL, type Spec, type Sub, detailSpecs, feedbackSpec, genreSelectSpec, helpSpec, lineText,
-  menuSpec, settingsSummaryText, textSpec, timeSelectSpec, titleHash, toMessage,
+  type Item, SLOT_LABEL, type Spec, type Sub, detailSpec, genreSelectSpec, helpSpec, lineText,
+  menuSpec, settingsSummaryText, textSpec, timeSelectSpec, toMessage,
 } from "./specs";
 
 export interface Ev {
@@ -29,10 +29,6 @@ export function normalize(raw: unknown): Ev | null {
   };
   if (ev.type === "join") return { ...base, kind: "join" };
   const data: string = ev.type === "postback" ? (ev.postback?.data ?? "") : "";
-  // 記事の評価だけは user_id が来ないグループのメンバーからも受ける(handleFeedback)
-  if (!uid && ev.type === "postback" && (data.startsWith("rate:") || data.startsWith("fb:"))) {
-    return { ...base, kind: "postback", data };
-  }
   if (!uid) return null;
   if (ev.type === "follow") return { ...base, kind: "follow" };
   if (ev.type === "message" && ev.message?.type === "text") {
@@ -51,7 +47,7 @@ export function dbTime(d: Date): string {
   return d.toISOString().replace("T", " ").replace("Z", "000");
 }
 
-function localNow(d: Date, tz: string): { date: string; year: number; month: number; day: number; minutes: number } {
+export function localNow(d: Date, tz: string): { date: string; year: number; month: number; day: number; minutes: number } {
   const p: Record<string, number> = {};
   const fmt = new Intl.DateTimeFormat("en-US", {
     timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric",
@@ -100,7 +96,7 @@ function jsonList<T>(v: unknown): T[] {
   }
 }
 
-function toSub(r: Row): Sub {
+export function toSub(r: Row): Sub {
   return {
     id: r.id as number,
     line_user_id: r.line_user_id as string,
@@ -120,7 +116,7 @@ function toSub(r: Row): Sub {
   };
 }
 
-function toItem(r: Row): Item {
+export function toItem(r: Row): Item {
   return {
     id: r.id as number,
     genre_digest_id: r.genre_digest_id as number,
@@ -181,24 +177,7 @@ async function resolveDetailItem(db: D1Database, payload: string): Promise<Item 
   return row ? toItem(row) : null;
 }
 
-/** 評価のキー "YYYYMMDD:slot:genre:<見出しハッシュ8桁>"。rank は使わない(取り込み直しで同じ rank が別の記事を指すため)。 */
-async function resolveFeedbackItem(db: D1Database, key: string): Promise<Item | null> {
-  const parts = (key || "").trim().split(":");
-  if (parts.length !== 4) return null;
-  const [ymd, slot, genre, h] = parts;
-  const date = parseYmd(ymd);
-  if (date === null) return null;
-  const dg = await digestId(db, genre, date, slot);
-  if (dg === null) return null;
-  const { results } = await db.prepare("SELECT * FROM newsitem WHERE genre_digest_id = ? ORDER BY rank")
-    .bind(dg).all<Row>();
-  for (const r of results) {
-    if ((await titleHash((r.title as string) ?? "")) === h) return toItem(r);
-  }
-  return null;
-}
-
-const MOCK_DATE = "2000-01-01";
+export const MOCK_DATE = "2000-01-01";
 
 async function digestDate(db: D1Database, item: Item): Promise<string | null> {
   return db.prepare("SELECT digest_date FROM genredigest WHERE id = ?").bind(item.genre_digest_id)
@@ -237,9 +216,7 @@ export async function handleEvent(env: Env, ev: Ev, now: Date = new Date()): Pro
 
   const uid = ev.line_user_id;
   if (ev.kind === "postback" && (ev.data.startsWith("rate:") || ev.data.startsWith("fb:"))) {
-    // 評価はグループ全員の好みとしてまとめて使うので、配信先のグループのメンバーなら購読者でなくても受ける
-    // (user_id が来ないメンバーは "group")。配信先でないグループ・購読者でない人の 1:1 は黙って無視する。
-    if (await feedbackAllowed(c.db, ev.target_id, uid)) await handleFeedback(c, ev.data, uid || "group");
+    // 廃止した「評価する」「興味あり・なし」。過去のメッセージに残るボタンを押されても何も送らない
     return;
   }
   if (!uid) return;
@@ -445,7 +422,7 @@ async function handleDetail(c: Ctx, payload: string): Promise<void> {
     await c.say(textSpec(NOT_FOUND_MSG));
     return;
   }
-  await c.say(...(await detailSpecs(item, payload.trim())));
+  await c.say(detailSpec(item, payload.trim()));
 }
 
 async function doCancel(c: Ctx, sub: Sub): Promise<void> {
@@ -489,85 +466,81 @@ async function applySlotTime(c: Ctx, sub: Sub, slot: string, hour: number, minut
   }
 }
 
-// ---------------------------------------------------------------- 評価
-
-const VERDICT_LABELS: Record<string, string> = { good: "興味あり", bad: "興味なし" };
-
-/** 評価を受け付ける送り主か: 配信先のグループ/ルーム、または 1:1 でオンボーディング済みの購読者。 */
-async function feedbackAllowed(db: D1Database, targetId: string | null, uid: string | null): Promise<boolean> {
-  if (targetId) {
-    return (await db.prepare("SELECT 1 AS x FROM subscriber WHERE push_to = ? LIMIT 1").bind(targetId).first()) !== null;
-  }
-  if (!uid) return false;
-  return (await db.prepare("SELECT 1 AS x FROM subscriber WHERE line_user_id = ? AND is_onboarded = 1 LIMIT 1")
-    .bind(uid).first()) !== null;
-}
-
-async function recordFeedback(db: D1Database, item: Item, date: string | null, userId: string, verdict: string, now: Date) {
-  const t = dbTime(now);
-  // 記事 id は取り込み直しで別の記事に使い回されうるので、見出しも一致した行だけを同じ記事として上書きする
-  const res = await db.prepare(
-    "UPDATE newsfeedback SET verdict = ?, updated_at = ? WHERE newsitem_id = ? AND user_id = ? AND title = ?",
-  ).bind(verdict, t, item.id, userId, item.title).run();
-  if (res.meta.changes) return;
-  await db.prepare(
-    `INSERT INTO newsfeedback (newsitem_id, user_id, verdict, genre, title, digest_date, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(item.id, userId, verdict, item.genre, item.title, date, t, t).run();
-}
-
-async function handleFeedback(c: Ctx, data: string, userId: string): Promise<void> {
-  const kind = data.slice(0, data.indexOf(":"));
-  let rest = afterColon(data);
-  let verdict = "";
-  if (kind === "fb") {
-    const i = rest.lastIndexOf(":");
-    verdict = rest.slice(i + 1);
-    rest = i < 0 ? "" : rest.slice(0, i);
-  }
-  const item = await resolveFeedbackItem(c.db, rest);
-  if (!item) {
-    await c.say(textSpec("この記事は見つかりませんでした（配信し直されたため評価できません）"));
-    return;
-  }
-  const date = await digestDate(c.db, item);
-  if (date === MOCK_DATE) {
-    await c.say(textSpec("サンプル記事なので評価は記録されません"));
-    return;
-  }
-  if (kind === "rate") {
-    await c.say(feedbackSpec(item.title, rest.trim()));
-    return;
-  }
-  if (!Object.hasOwn(VERDICT_LABELS, verdict)) {
-    await c.say(menuSpec("メニュー"));
-    return;
-  }
-  try {
-    await recordFeedback(c.db, item, date, userId, verdict, c.now);
-  } catch (e) {
-    await c.say(textSpec("記録に失敗しました。時間をおいてもう一度押してください")); // 無応答にしない
-    throw e;
-  }
-  await c.say(textSpec(`${VERDICT_LABELS[verdict]} として記録しました`));
-}
-
 // ---------------------------------------------------------------- AI解説
 
 const EXPLAIN_RUNNING_MSG = "いま作成中です。届かないときは、少し後にもう一度押すとすぐ表示します。";
 const EXPLAIN_BUSY_MSG = "いまほかのAI解説を作っています。少し後にもう一度押してください。";
 const STALE_AFTER_MS = 15 * 60_000; // running がこれより古ければ(Actions が落ちた等)取り直せる
-const MAX_RUNNING = 2; // 同時に作る数の上限(サブスク枠を食い尽くさない)
+export const MAX_RUNNING = 2; // 同時に作る数の上限(サブスク枠を食い尽くさない)
 const QUIET_START = 7 * 60; // 朝のキュレーションの時間帯(7:00〜8:30)は新しく作らない
 const QUIET_END = 8 * 60 + 30;
 
+/** 作成中がこの時刻より古ければ失効(DB の時刻の形)。 */
+export const staleBefore = (now: Date) => dbTime(new Date(now.getTime() - STALE_AFTER_MS));
+
 /** "none" | "running" | "done" | "failed"。見出しが違う行(記事 id の使い回し)は無いものとし、失効した running は failed。 */
-async function explainStatus(db: D1Database, item: Item, stale: string): Promise<{ status: string; text: string }> {
+export async function explainStatus(db: D1Database, item: Item, stale: string): Promise<{ status: string; text: string; updated_at: string }> {
   const row = await db.prepare("SELECT status, text, title, updated_at FROM newsexplanation WHERE news_item_id = ?")
     .bind(item.id).first<Row>();
-  if (!row || row.title !== item.title) return { status: "none", text: "" };
-  if (row.status === "running" && (row.updated_at as string) < stale) return { status: "failed", text: "" };
-  return { status: row.status as string, text: (row.text as string) ?? "" };
+  if (!row || row.title !== item.title) return { status: "none", text: "", updated_at: "" };
+  const updated_at = row.updated_at as string;
+  if (row.status === "running" && updated_at < stale) return { status: "failed", text: "", updated_at };
+  return { status: row.status as string, text: (row.text as string) ?? "", updated_at };
+}
+
+export function inQuietHours(now: Date, tz: string): boolean {
+  const { minutes } = localNow(now, tz);
+  return minutes >= QUIET_START && minutes < QUIET_END;
+}
+
+export async function runningCount(db: D1Database, stale: string): Promise<number> {
+  return (await db.prepare("SELECT COUNT(*) AS n FROM newsexplanation WHERE status = 'running' AND updated_at >= ?")
+    .bind(stale).first<number>("n")) ?? 0;
+}
+
+interface ExplainJob {
+  id: number;
+  token: string;
+}
+
+/** 作る役を確保する。取れなければ null。push はできあがりを LINE に送る時の宛先と通数(ページから押した分は送らないので NO_PUSH)。 */
+export async function claimExplain(
+  db: D1Database, item: Item, now: Date, push: { to: string; cost: number; remaining: number; need: number },
+): Promise<ExplainJob | null> {
+  // 確保は1文で行う。「同時に作る数」と「作成中の分を引いた通数の残り」の判定を同じ文に入れるので、
+  // 同時に押されても二重に確保されず、数え漏らしも起きない(D1 の書き込みは直列)。
+  // 行が無ければ INSERT、あれば failed・失効した running・見出しが違う(記事 id の使い回し)ときだけ取り直す。
+  const token = crypto.randomUUID().replaceAll("-", "");
+  const id = await db.prepare(
+    `INSERT INTO newsexplanation (news_item_id, status, text, error, claim_token, created_at, updated_at, title, push_to, push_cost)
+     SELECT ?1, 'running', '', '', ?2, ?3, ?3, ?4, ?5, ?6
+     WHERE (SELECT COUNT(*) FROM newsexplanation
+            WHERE status = 'running' AND updated_at >= ?7 AND news_item_id != ?1) < ?8
+       AND ?9 - (SELECT COALESCE(SUM(push_cost), 0) FROM newsexplanation
+                 WHERE status = 'running' AND updated_at >= ?7) - ?6 >= ?10
+     ON CONFLICT(news_item_id) DO UPDATE SET
+       status = 'running', text = '', error = '', claim_token = excluded.claim_token,
+       created_at = excluded.created_at, updated_at = excluded.updated_at,
+       title = excluded.title, push_to = excluded.push_to, push_cost = excluded.push_cost
+     WHERE newsexplanation.status = 'failed'
+        OR (newsexplanation.status = 'running' AND newsexplanation.updated_at < ?7)
+        OR newsexplanation.title != excluded.title
+     RETURNING id`,
+  ).bind(item.id, token, dbTime(now), item.title, push.to, push.cost, staleBefore(now), MAX_RUNNING, push.remaining, push.need).first<number>("id");
+  return id === null ? null : { id, token };
+}
+
+/** 宛先なし・0通。残り通数の条件(remaining - 作成中の分 - 0 >= need)は必ず通る。 */
+export const NO_PUSH = { to: "", cost: 0, remaining: 0, need: -1_000_000 };
+
+/** 確保した解説の作成を GitHub Actions に頼む。起動できなければ確保を手放して false。 */
+export async function startExplain(env: Env, job: ExplainJob, now: Date): Promise<boolean> {
+  if (await dispatch(env, "explain.yml", { explanation_id: String(job.id) })) return true;
+  // 起動できなかった確保を残すと、15分のあいだ押し直せず通数も押さえたままになるので手放す
+  await env.DB.prepare(
+    "UPDATE newsexplanation SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND claim_token = ? AND status = 'running'",
+  ).bind("AI解説の起動に失敗しました", dbTime(now), job.id, job.token).run();
+  return false;
 }
 
 /** 月末までにこの購読者へ残っている朝の配信回数(今日の分が配信済みなら今日は数えない)。 */
@@ -606,20 +579,16 @@ async function handleExplain(c: Ctx, sub: Sub, payload: string, to: string): Pro
   if ((await digestDate(c.db, item)) === MOCK_DATE) {
     return say("この記事はレイアウト確認用のサンプル(架空の内容)なので、AI解説は作れません。");
   }
-  const nowS = dbTime(c.now);
-  const stale = dbTime(new Date(c.now.getTime() - STALE_AFTER_MS));
+  const stale = staleBefore(c.now);
   const st = await explainStatus(c.db, item, stale);
   if (st.status === "done") return say(lineText(item.title, st.text));
   if (st.status === "running") return say(EXPLAIN_RUNNING_MSG);
 
-  const minutes = localNow(c.now, sub.tz).minutes;
-  if (minutes >= QUIET_START && minutes < QUIET_END) {
+  if (inQuietHours(c.now, sub.tz)) {
     return say("朝の配信の準備中(7:00〜8:30)はAI解説を受け付けていません。8:30以降にもう一度押してください。");
   }
   // 通数の API を叩く前に断れる分は断る
-  const running = await c.db.prepare("SELECT COUNT(*) AS n FROM newsexplanation WHERE status = 'running' AND updated_at >= ?")
-    .bind(stale).first<number>("n");
-  if ((running ?? 0) >= MAX_RUNNING) return say(EXPLAIN_BUSY_MSG);
+  if ((await runningCount(c.db, stale)) >= MAX_RUNNING) return say(EXPLAIN_BUSY_MSG);
 
   const q = await fetchExtraPush(c, to);
   if (!q) {
@@ -627,28 +596,8 @@ async function handleExplain(c: Ctx, sub: Sub, payload: string, to: string): Pro
       "時間をおいてもう一度お試しください。");
   }
 
-  // 確保は1文で行う。「同時に作る数」と「作成中の分を引いた通数の残り」の判定を同じ文に入れるので、
-  // 同時に押されても二重に確保されず、数え漏らしも起きない(D1 の書き込みは直列)。
-  // 行が無ければ INSERT、あれば failed・失効した running・見出しが違う(記事 id の使い回し)ときだけ取り直す。
-  const token = crypto.randomUUID().replaceAll("-", "");
-  const id = await c.db.prepare(
-    `INSERT INTO newsexplanation (news_item_id, status, text, error, claim_token, created_at, updated_at, title, push_to, push_cost)
-     SELECT ?1, 'running', '', '', ?2, ?3, ?3, ?4, ?5, ?6
-     WHERE (SELECT COUNT(*) FROM newsexplanation
-            WHERE status = 'running' AND updated_at >= ?7 AND news_item_id != ?1) < ?8
-       AND ?9 - (SELECT COALESCE(SUM(push_cost), 0) FROM newsexplanation
-                 WHERE status = 'running' AND updated_at >= ?7) - ?6 >= ?10
-     ON CONFLICT(news_item_id) DO UPDATE SET
-       status = 'running', text = '', error = '', claim_token = excluded.claim_token,
-       created_at = excluded.created_at, updated_at = excluded.updated_at,
-       title = excluded.title, push_to = excluded.push_to, push_cost = excluded.push_cost
-     WHERE newsexplanation.status = 'failed'
-        OR (newsexplanation.status = 'running' AND newsexplanation.updated_at < ?7)
-        OR newsexplanation.title != excluded.title
-     RETURNING id`,
-  ).bind(item.id, token, nowS, item.title, to, q.cost, stale, MAX_RUNNING, q.remaining, q.need).first<number>("id");
-
-  if (id === null) {
+  const job = await claimExplain(c.db, item, c.now, { to, ...q });
+  if (job === null) {
     const reserved = (await c.db.prepare(
       "SELECT COALESCE(SUM(push_cost), 0) AS n FROM newsexplanation WHERE status = 'running' AND updated_at >= ?",
     ).bind(stale).first<number>("n")) ?? 0;
@@ -660,11 +609,7 @@ async function handleExplain(c: Ctx, sub: Sub, payload: string, to: string): Pro
     return say((await explainStatus(c.db, item, stale)).status === "running" ? EXPLAIN_RUNNING_MSG : EXPLAIN_BUSY_MSG);
   }
 
-  if (!(await dispatch(c.env, "explain.yml", { explanation_id: String(id) }))) {
-    // 起動できなかった確保を残すと、15分のあいだ押し直せず通数も押さえたままになるので手放す
-    await c.db.prepare(
-      "UPDATE newsexplanation SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND claim_token = ? AND status = 'running'",
-    ).bind("AI解説の起動に失敗しました", nowS, id, token).run();
+  if (!(await startExplain(c.env, job, c.now))) {
     return say("いまはAI解説を使えません。");
   }
   return say("AI解説を作っています。1〜2分お待ちください。");

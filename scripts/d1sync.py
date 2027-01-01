@@ -309,12 +309,20 @@ def cmd_push(db: Path, dry_run: bool = False) -> int:
         print(f"d1sync push: {db} か {base.name} が無い(先に pull する)", file=sys.stderr)
         return 1
     cur_con = sqlite3.connect(db)
-    base_con = sqlite3.connect(f"file:{base}?mode=ro", uri=True)
     try:
         states = read_state_files(cur_con, db)
-        stmts = build_statements(base_con, cur_con)
     finally:
         cur_con.close()
+    # 送っている間に DB が書き換わっても(LINE 送信後の配信済みの記録など)取りこぼさないよう、
+    # この時点の写しとの差を送り、送り終えたらその写しを次の基準にする
+    snap = db.with_name(db.name + ".snap")
+    _backup(db, snap)
+    snap_con = sqlite3.connect(snap)
+    base_con = sqlite3.connect(f"file:{base}?mode=ro", uri=True)
+    try:
+        stmts = build_statements(base_con, snap_con)
+    finally:
+        snap_con.close()
         base_con.close()
     if not stmts:
         print("d1sync push: 差分なし")
@@ -332,8 +340,8 @@ def cmd_push(db: Path, dry_run: bool = False) -> int:
     for p in paths:
         run_wrangler("execute", DB_NAME, "--remote", "--yes", "--file", str(p), cwd=db.parent)
         p.unlink(missing_ok=True)
-    # 同じ実行の中でもう一度 push しても同じ文を送り直さないよう、写しを今の状態に進める
-    _backup(db, base)
+    # 同じ実行の中でもう一度 push しても同じ文を送り直さないよう、基準を送った時点の状態に進める
+    snap.replace(base)
     print(f"d1sync push: {summary} を反映 状態ファイル: {', '.join(states) or '変更なし'}")
     return 0
 

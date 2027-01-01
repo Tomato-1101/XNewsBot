@@ -39,8 +39,7 @@ def raw():
     cand = [{'text': f'候補{i}', 'source': 'news', 'url': f'https://example.com/{i}'} for i in range(5)]
     return {'date': '2026-10-29', 'slot': 'morning',
             'genres': {'AI': list(cand), 'テクノロジー': list(cand), 'ロボティクス': list(cand)},
-            'recent_titles': {'AI': ['昨日の見出し']},
-            'preferences': {'good': [{'genre': 'AI', 'title': '好きな記事'}], 'bad': []}}
+            'recent_titles': {'AI': ['昨日の見出し']}}
 
 
 @pytest.fixture
@@ -101,7 +100,7 @@ def test_drop_and_cross_genre_merge(tmp_path, raw, curated):
         assert flag in args
     assert args[-1] == '-'
     assert '"id": "テクノロジー/0"' in called['stdin'] and '昨日の見出し' in called['stdin']
-    assert '好きな記事' in called['stdin'] and '## ジャンルの範囲' in called['stdin']
+    assert '## ジャンルの範囲' in called['stdin']
 
 
 def test_invalid_ops_are_ignored_individually(tmp_path, raw, curated):

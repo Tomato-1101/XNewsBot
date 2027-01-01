@@ -60,12 +60,10 @@ def build_input(raw: dict, curated: dict) -> dict:
                 # 統合で detail を書き直させるので全文を渡す(冒頭だけだと元の詳細の事実が落ちる)
                 row["detail"] = it["detail"]
             items.append(row)
-    prefs = raw.get("preferences") if isinstance(raw.get("preferences"), dict) else {}
     return {
         "public_counts": {"total": sum(by_genre.values()), "by_genre": by_genre},
         "items": items,
         "recent_titles": raw.get("recent_titles") or {},
-        "preferences": {"good": prefs.get("good") or [], "bad": prefs.get("bad") or []},
     }
 
 

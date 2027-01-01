@@ -180,11 +180,6 @@ describe("イベントの正規化", () => {
     expect(normalize(pb("help", null, G))).toBeNull();
     expect(normalize({ type: "follow" })).toBeNull();
   });
-
-  it("評価の postback だけは user_id が無くても受ける", () => {
-    expect(normalize(pb("rate:k", null, G))).toMatchObject({ kind: "postback", data: "rate:k", line_user_id: null });
-    expect(normalize(pb("fb:k:good", null, G))?.kind).toBe("postback");
-  });
 });
 
 // ---------------------------------------------------------------- オンボーディング
@@ -527,28 +522,14 @@ describe("配信先の切り替えとグループ", () => {
 describe("詳細", () => {
   beforeEach(() => seedSub());
 
-  it("安定キーで引き、AI解説と評価のボタンを付ける", async () => {
+  it("過去のメッセージに残る見出しのボタンには詳細を返す", async () => {
     seedItem({ rank: 3, title: "見出しX" });
     await post([pb("detail:20261119:morning:AI:3")]);
-    expect(lastTexts()).toStrictEqual([
-      "【実用AI】見出しX\n\n解説\n\n出典\n・架空新聞 https://example.com/a",
-      "この記事の評価: 見出しX",
-    ]);
-    const h = await titleHash("見出しX");
-    const msgs = replies().at(-1)!.body.messages;
-    expect(msgs).toHaveLength(2);
-    expect(msgs[0].quickReply).toBeUndefined();
-    const fbButtons = msgs[1].contents.body.contents.at(-1).contents;
-    expect(fbButtons.map((b: any) => [b.style, b.action.label, b.action.data, "displayText" in b.action])).toStrictEqual([
-      ["secondary", "興味あり", `fb:20261119:morning:AI:${h}:good`, false],
-      ["secondary", "興味なし", `fb:20261119:morning:AI:${h}:bad`, false],
-    ]);
-    expect(lastQR()).toStrictEqual([
-      "explain:20261119:morning:AI:3", `fb:20261119:morning:AI:${h}:good`, `fb:20261119:morning:AI:${h}:bad`,
-    ]);
+    expect(lastTexts()).toStrictEqual(["【実用AI】見出しX\n\n解説\n\n出典\n・架空新聞 https://example.com/a"]);
+    expect(lastQR()).toStrictEqual(["explain:20261119:morning:AI:3"]);
   });
 
-  it("旧ボタンの id 直指定でも引ける(評価ボタンは付けない)", async () => {
+  it("旧ボタンの id 直指定でも引ける", async () => {
     const id = seedItem();
     await post([pb(`detail:${id}`)]);
     expect(lastTexts()[0]).toContain("【実用AI】見出し");
@@ -565,82 +546,16 @@ describe("詳細", () => {
   });
 });
 
-describe("評価", () => {
-  let key: string;
-  let id: number;
-  beforeEach(async () => {
-    seedSub();
-    id = seedItem({ rank: 0, title: "別の記事" });
-    id = seedItem({ rank: 1, title: "見出しX" });
-    key = `20261119:morning:AI:${await titleHash("見出しX")}`;
-  });
-  const feedbackRows = () => db.rows("SELECT * FROM newsfeedback ORDER BY id");
-
-  it("rate: 見出しと評価ボタンのバブルを返す", async () => {
-    await post([pb(`rate:${key}`)]);
-    const m = replies()[0].body.messages[0];
-    expect(m.altText).toBe("この記事の評価: 見出しX");
-    expect(m.contents.body.contents[3].contents.map((b: any) => b.action.data)).toStrictEqual([`fb:${key}:good`, `fb:${key}:bad`]);
-    expect(feedbackRows()).toHaveLength(0);
-  });
-
-  it("fb: 記録し、押し直しは同じ行を上書きする", async () => {
-    await post([pb(`fb:${key}:good`)]);
-    expect(lastTexts()).toStrictEqual(["興味あり として記録しました"]);
-    expect(feedbackRows()).toEqual([{
-      id: 1, newsitem_id: id, user_id: U, verdict: "good", genre: "AI", title: "見出しX", digest_date: "2026-11-19",
-      created_at: "2026-11-19 03:00:00.000000", updated_at: "2026-11-19 03:00:00.000000",
-    }]);
-    vi.setSystemTime(new Date(NOON.getTime() + 60_000));
-    await post([pb(`fb:${key}:bad`)]);
-    expect(lastTexts()).toStrictEqual(["興味なし として記録しました"]);
-    expect(feedbackRows()).toMatchObject([{ verdict: "bad", created_at: "2026-11-19 03:00:00.000000", updated_at: "2026-11-19 03:01:00.000000" }]);
-  });
-
-  it("配信先のグループなら、購読者でない人・user_id の無い人の評価も受ける(購読者の行は作らない)", async () => {
-    db.raw.prepare("UPDATE subscriber SET push_to = ?").run(G);
-    await post([pb(`fb:${key}:good`, "Uother", G), pb(`fb:${key}:bad`, null, G)]);
-    expect(feedbackRows().map((r) => [r.user_id, r.verdict])).toStrictEqual([["Uother", "good"], ["group", "bad"]]);
-    expect(db.rows("SELECT * FROM subscriber")).toHaveLength(1);
-  });
-
-  it("配信先でないグループ・購読者でない人・設定途中の人の 1:1 は黙って無視する", async () => {
-    seedSub("Uhalf", { is_onboarded: 0 });
-    await post([pb(`fb:${key}:good`, U, "Cother"), pb(`fb:${key}:good`, "Uother"), pb(`rate:${key}`, "Uhalf"), pb(`fb:${key}:good`, null)]);
+describe("廃止した評価のボタン", () => {
+  it("過去のメッセージに残る fb: / rate: を押されても何も送らず、購読者も作らない", async () => {
+    seedItem();
+    const key = `20261119:morning:AI:${await titleHash("見出し")}`;
+    await post([pb(`rate:${key}`), pb(`fb:${key}:good`, U, G), pb(`fb:${key}:bad`, null, G)]);
     expect(calls).toHaveLength(0);
-    expect(feedbackRows()).toHaveLength(0);
-    expect(db.rows("SELECT * FROM subscriber WHERE line_user_id = 'Uother'")).toHaveLength(0);
-  });
-
-  it("見つからない記事・rank のキー・id 直指定", async () => {
-    for (const d of ["fb:20261119:morning:AI:00000000:good", "rate:20261119:morning:AI:1", `rate:${id}`, "fb:good", "rate:"]) {
-      await post([pb(d)]);
-      expect(lastTexts()).toStrictEqual(["この記事は見つかりませんでした（配信し直されたため評価できません）"]);
-    }
-  });
-
-  it("サンプル記事は記録しない", async () => {
-    seedItem({ title: "モック" }, "2000-01-01");
-    const k = `20000101:morning:AI:${await titleHash("モック")}`;
-    await post([pb(`rate:${k}`), pb(`fb:${k}:good`)]);
-    expect(replies().map((r) => r.body.messages[0].text)).toStrictEqual(Array(2).fill("サンプル記事なので評価は記録されません"));
-    expect(feedbackRows()).toHaveLength(0);
-  });
-
-  it("good/bad 以外はメニューを返す", async () => {
-    await post([pb(`fb:${key}:maybe`)]);
-    expect(lastTexts()).toStrictEqual(["メニュー"]);
-    expect(feedbackRows()).toHaveLength(0);
-  });
-
-  it("記録に失敗したら無応答にせず、失敗を伝える", async () => {
-    db.raw.exec("DROP TABLE newsfeedback");
-    expect((await post([pb(`fb:${key}:good`)])).status).toBe(200);
-    expect(lastTexts()).toStrictEqual(["記録に失敗しました。時間をおいてもう一度押してください"]);
+    expect(sub()).toBeUndefined();
+    expect(db.rows("SELECT * FROM newsfeedback")).toHaveLength(0);
   });
 });
-
-// ---------------------------------------------------------------- AI解説
 
 describe("AI解説", () => {
   let id: number;

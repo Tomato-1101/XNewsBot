@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     # --- LINE Messaging API ---
     line_channel_access_token: str | None = None
     line_channel_secret: str | None = None
+    # ニュースのページ(xnewsbot/page.py)を出す Cloudflare Worker の場所
+    page_base_url: str = "https://xnewsbot.zhaounhaku.workers.dev"
 
     # --- twitterapi.io (Xの読み取り) ---
     # 空なら macOS Keychain(service=twitterapi_io_key) を自動で読む(x-research と鍵共有)。

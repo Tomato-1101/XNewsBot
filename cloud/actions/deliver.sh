@@ -48,8 +48,10 @@ pull_or_die
 
 RC=0
 if [ "$MODE" != render-mock ]; then
+  start_sync_loop || unset XNEWS_SYNC_DIR
   bash ops/deliver.sh ${ARGS[@]+"${ARGS[@]}"}
   RC=$?
+  stop_sync_loop
   echo "ops/deliver.sh mode=$MODE 終了コード=$RC"
 fi
 finish "$RC"
