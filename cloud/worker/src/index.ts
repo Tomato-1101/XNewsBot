@@ -18,7 +18,6 @@ export default {
     if (!(await verifySignature(env.LINE_CHANNEL_SECRET, body, signature))) {
       return new Response("署名が不正です", { status: 400 });
     }
-    if (env.LINE_DELIVERY === "off") return new Response("OK");
     let events: unknown;
     try {
       events = JSON.parse(body).events;

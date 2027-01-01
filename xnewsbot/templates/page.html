@@ -16,17 +16,12 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{{ script_hash }}'; connect-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{{ script_hash }}'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>{{ heading }}</title>
-{% if home %}
-<link rel="manifest" href="{{ home }}/manifest">
-<link rel="apple-touch-icon" href="/n/icon.png">
-<meta name="apple-mobile-web-app-title" content="ニュース">
-{% endif %}
 <style>
 :root { --bg: #f6f6f3; --ink: #1d2226; --text: #33393e; --sub: #656c72; --line: #dcdcd6; --panel: #ffffff; --accent: #1f5566; --up: #b3261e; --down: #1a5fb4; --gain: #1b6e3c; --bar: 48px; }
 @media (prefers-color-scheme: dark) {
@@ -102,9 +97,6 @@ h3 { padding-top: 16px; font-size: 14px; line-height: 1.6; color: var(--sub); }
 .status:empty { display: none; }
 .status { padding: 0 0 12px; font-size: 14px; color: var(--sub); }
 .explain-text { margin: 0 0 16px; padding: 12px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; white-space: pre-line; }
-.phone { min-height: 113px; margin-top: 32px; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 14px; }
-.lead + .phone { margin-top: 16px; }
-.phone button { min-height: 44px; margin-top: 12px; padding: 0 16px; font-size: 14px; color: var(--accent); background: transparent; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
 footer { padding-top: 32px; padding-bottom: 48px; font-size: 13px; line-height: 1.7; color: var(--sub); }
 [hidden] { display: none !important; }
 @media (hover: hover) { .story > summary:hover .title, #menu a:hover { color: var(--accent); } }
@@ -203,17 +195,8 @@ footer { padding-top: 32px; padding-bottom: 48px; font-size: 13px; line-height: 
     {% endfor %}
   </section>
   {% endfor %}
-  {% if home %}
-  <div class="phone" id="phone" data-home="{{ home }}">
-    <p role="status">ホーム画面に追加すると、アイコンからいつも最新のニュースを開けます。</p>
-    <button type="button" hidden></button>
-  </div>
-  {% endif %}
 </main>
 <footer>
-  {% if home %}
-  <p><a href="{{ home }}">最新のニュースを開く</a></p>
-  {% endif %}
   {% for n in notes %}
   <p>{{ n }}</p>
   {% endfor %}

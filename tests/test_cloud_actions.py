@@ -39,7 +39,7 @@ run_explain = _load("run_explain")
 
 def test_render_mock_is_line_api_messages():
     msgs, html = render_mock.render()
-    assert len(msgs) == 2                                    # 「架空」の注意と、配信と同じ1通
+    assert 2 <= len(msgs) <= lc.MAX_MESSAGES                 # 1回の reply に収まる
     assert page.page_url(0, mockdata.MOCK_DATE, mockdata.MOCK_SLOT) in json.dumps(msgs)
     assert "架空" in html and "決算サプライズ" in html
     assert msgs[0] == {"type": "text", "text": mockdata.WARNING}
@@ -127,16 +127,6 @@ def test_run_explain_without_destination_does_not_push(session, monkeypatch):
     assert run_explain.run(row.id, session_factory=_factory(session)) == 0
     session.refresh(row)
     assert row.status == "done"
-
-
-def test_run_explain_never_pushes_when_line_is_off(session, monkeypatch):
-    row = _claimed(session)
-    monkeypatch.setattr(explain, "generate", lambda payload: GOOD)
-    monkeypatch.setattr(run_explain, "get_settings", lambda: type("S", (), {"line_delivery": False}))
-    m = FakeMessenger()
-    assert run_explain.run(row.id, messenger=m, session_factory=_factory(session)) == 0
-    session.refresh(row)
-    assert row.status == "done" and m.pushes == []
 
 
 def test_run_explain_skips_rows_that_are_not_running(session, monkeypatch):

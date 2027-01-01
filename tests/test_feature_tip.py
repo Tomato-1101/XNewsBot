@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import pipeline  # noqa: E402
 
-from xnewsbot import digest, feature_tip, genres, newsfeeds, page  # noqa: E402
+from xnewsbot import digest, feature_tip, genres, newsfeeds  # noqa: E402
 from xnewsbot import line_client as lc  # noqa: E402
 from xnewsbot.curator import parse_curated  # noqa: E402
 
@@ -205,8 +205,8 @@ def test_codex_tip_heading_and_sources(session):
     tip = feature_tip.parse(_out(sources=["https://openai.com/a", "https://claude.com/a", "https://github.com/openai/codex/releases",
                                           "https://github.com/openai/codex-evil"]), [], codex)
     assert tip["urls"] == [codex["url"], "https://openai.com/a", "https://github.com/openai/codex/releases"]
-    html = page.render({"AI": [], G: _items(session, tip)}, d=D, slot="morning", now=NOW)
-    assert "今日のCodex Tips" in html and "今日のClaude Tips" not in html
+    spec = json.dumps(lc.digest_specs({"AI": [], G: _items(session, tip)}, digest_date=D, slot="morning"), ensure_ascii=False)
+    assert "今日のCodex Tips" in spec and "今日のClaude Tips" not in spec
 
 
 def test_not_collected_but_always_displayed():
@@ -226,17 +226,14 @@ def test_line_row_detail_and_points(session):
     its = _items(session, tip)
     news = digest.ingest_curated(session, "AI", D, "morning", parse_curated(
         [{"title": "ニュース", "summary": "s", "importance": "small", "score": 1}]), [])
-    grouped = {"AI": digest.items_of_digest(session, news.id), G: its}
-    [spec] = lc.digest_specs(grouped, digest_date=D, slot="morning", page_url="https://x.example/n/a")
-    points = [c["contents"][1]["text"] for c in spec["contents"]["body"]["contents"] if c["type"] == "box"]
-    assert points == ["ニュース"]          # Tips は要点の枠を使わず、ページの最後に載る
-    html = page.render(grouped, d=D, slot="morning", now=NOW)
-    last = html[html.index("今日のClaude Tips</h2>"):]
-    assert "知っておくべき重要度 8/10" in last and "要約" in last and "ニュース</span>" not in last
+    specs = lc.digest_specs({"AI": digest.items_of_digest(session, news.id), G: its}, digest_date=D, slot="morning")
+    first, last = (json.dumps(specs[i], ensure_ascii=False) for i in (0, -1))
+    assert "プロジェクト" not in first and "ニュース" in first
+    assert "今日のClaude Tips" in last and "知っておくべき重要度 8/10" in last and "要約" in last
     text = lc.detail_spec(its[0], f"20261229:morning:{G}:0")["text"]
     assert "知っておくべき重要度: 8/10\n理由" in text and tip["urls"][0] in text
     # 紹介だけの日でも組み立てが落ちない
-    assert "プロジェクト" in lc.digest_specs({"AI": [], G: its}, digest_date=D, slot="morning", page_url="https://x.example/n/a")[0]["alt"]
+    assert "プロジェクト" in lc.digest_specs({"AI": [], G: its}, digest_date=D, slot="morning")[0]["alt"]
 
 
 @pytest.mark.parametrize("with_tip", [True, False, "broken"])

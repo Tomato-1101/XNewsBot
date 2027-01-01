@@ -84,6 +84,10 @@ describe("ページを開く", () => {
   it("まだ届いていないページは「準備しています」", async () => {
     const r = await req(`/n/${token("2026-11-20")}`);
     expect(r.status).toBe(503);
+    env.DB = { prepare: () => { throw new Error("D1_ERROR"); } } as any; // D1 が読めない時も、英語のエラー画面にしない
+    const down = await req(`/n/${token()}`);
+    expect(down.status).toBe(503);
+    expect(await down.text()).toContain("もう一度開いてください");
     expect(await r.text()).toContain("準備しています");
   });
 });

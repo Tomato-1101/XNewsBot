@@ -20,7 +20,7 @@ def setup_pipeline(monkeypatch, session, messenger):
     monkeypatch.setattr(pl, "get_session", get_session)
     monkeypatch.setattr(pl, "init_db", lambda: None)
     monkeypatch.setattr(pl, "get_settings", lambda: SimpleNamespace(
-        line_channel_access_token="fake", line_delivery=True, default_tz="Asia/Tokyo"))
+        line_channel_access_token="fake", default_tz="Asia/Tokyo"))
     monkeypatch.setattr(pl.lc, "LineMessenger", lambda _: messenger)
     session.add(Subscriber(line_user_id="test-user", enabled_genres=["AI"],
                            is_onboarded=True, push_to="test-group"))

@@ -6,7 +6,7 @@
 クラウドでは Worker が「テスト」に返事をするが、レイアウトは Python(line_client.digest_specs)にしか無い。
 Actions が毎回ここで描き直して kv に置き、Worker はそれをそのまま reply する(=配信と同じ見た目になる)。
 モックの行は使い捨てのメモリ DB に入れる(本物の表に架空の記事を混ぜない)。DB_PATH に書くのは kv の2行だけ
-(返事のメッセージと、その「全部読む」で開くページ)。
+(返事のメッセージと、その見出しから開くページ)。
 """
 from __future__ import annotations
 
@@ -37,8 +37,10 @@ def render() -> tuple[list[dict], str]:
     with Session(engine) as session:
         grouped = mockdata.get_or_seed(session)
         specs = [lc.text_spec(mockdata.WARNING)] + lc.digest_specs(
-            grouped, slot=slot, digest_date=d, page_url=page.page_url(0, d, slot),
-            x_usage=mockdata.MOCK_X_USAGE, line_quota=mockdata.MOCK_LINE_QUOTA)
+            grouped, greeting=False, market=mockdata.MOCK_MARKET, schedule=mockdata.MOCK_SCHEDULE,
+            x_usage=mockdata.MOCK_X_USAGE, line_quota=mockdata.MOCK_LINE_QUOTA, page_url=page.page_url(0, d, slot),
+            # 先頭の警告文と合わせて reply の上限(5通)に収める
+            max_messages=lc.MAX_MESSAGES - 1)
         html = page.render(grouped, d=d, slot=slot, now=datetime(d.year, d.month, d.day, 8, tzinfo=ZoneInfo(lc.DEFAULT_TZ)),
                            market=mockdata.MOCK_MARKET, schedule=mockdata.MOCK_SCHEDULE, notice=mockdata.WARNING)
     # 送信時と同じ変換(SDK のモデル)を通す。Worker 側に spec の解釈を二重に持たせないため

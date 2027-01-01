@@ -153,18 +153,67 @@ def test_deliver_now_invokes_callback(session, messenger):
     assert "10分" in messenger.last_reply[0]["text"]
 
 
-def test_mock_trigger_replies_same_form_as_delivery(session, messenger):
-    """「テスト」の返事は「架空」の注意と、配信と同じ1通。ボタンの先は見本のページ。"""
+def test_mock_trigger_replies_sample_layout(session, messenger):
+    _onboard(session, messenger)
+    handle_event(session, messenger, ev("message", text="テスト"))
+    specs = messenger.last_reply
+    # 先頭は「架空」警告、続いて現行レイアウト(要点の下にマーケットを積んだ1枚 → ジャンルごとの縦長1枚)
+    assert specs[0]["type"] == "text" and "架空" in specs[0]["text"]
+    first = specs[1]["contents"]
+    # 見出しはどれも見本のページを開く(押してもトークに返事が来ない)
     from xnewsbot import mockdata, page
+    assert page.page_url(0, mockdata.MOCK_DATE, mockdata.MOCK_SLOT) + "?a=" in str(specs) and "postback" not in str(specs)
+    assert specs[1]["type"] == "flex" and first["type"] == "bubble"
+    assert len([c for c in first["body"]["contents"] if c.get("type") == "box"]) == 2  # 要点 + マーケット
+    assert len(specs) <= 5  # reply 上限内(警告文の分だけジャンルの通数を減らす)
+    import json
+    blob = json.dumps(specs, ensure_ascii=False)
+    # 3本柱のジャンル見出し(色文字テキスト)が先頭に1回ずつ出て、20px四角バッジ・灰色札・注目/その他見出しは出ない
+    from xnewsbot import line_client as lc
+    headings = [
+        (c["text"], c["color"])
+        for s in specs[2:]
+        for sec in s["contents"]["body"]["contents"] if sec.get("type") == "box"
+        for c in sec["contents"][0]["contents"][:1] if c.get("type") == "text"
+    ]
+    expected = [(lc._genre_label(g), lc._genre_color(g)) for g in ("株", "AI", "テクノロジー")]
+    assert headings == expected
+    assert '"width": "20px"' not in blob
+    assert '"backgroundColor": "#F5F6F8"' not in blob
+    assert "件は省略" not in blob and "特大" not in blob
+    assert "市況（前日終値）" in blob  # 架空の市況も出る
+    assert "RPA" not in blob          # 配信ジャンルから廃止済み
+    # 目次は出さない(1通目に「目次」も「→ k通目」も無い)。ジャンルは警告文・要点の次の3通目から始まる
+    assert "目次" not in blob and "通目" not in blob
+    assert specs[2]["type"] == "flex"
+
+
+def test_mock_reply_shows_schedule_crypto_and_summaries(session, messenger):
+    """モック返信(テスト)に今日の予定・仮想通貨の市況が出て、B1(新聞風: 灰色札/注目見出し/›/評価する/通常の残り使用量なし)で5メッセージ以内。"""
+    import json
+
+    from xnewsbot import mockdata
 
     _onboard(session, messenger)
     handle_event(session, messenger, ev("message", text="テスト"))
-    warning, digest_msg = messenger.last_reply
-    assert warning["type"] == "text" and "架空" in warning["text"]
-    assert digest_msg["type"] == "flex"
-    button = digest_msg["contents"]["body"]["contents"][-1]
-    assert button["action"]["uri"] == page.page_url(0, mockdata.MOCK_DATE, mockdata.MOCK_SLOT)
-    assert "残り使用量" not in str(digest_msg)
+    specs = messenger.last_reply
+    assert len(specs) <= 5
+    summary = json.dumps(specs[1], ensure_ascii=False)  # 要点 + マーケットの2枚
+    assert "今日の予定" in summary and "米 FOMC 政策金利発表" in summary
+    # 決算予定(日本の場中・引け後・説明会、米国)・決算サプライズの節もモックで全部出る
+    assert "決算予定" in summary and "場中（〜15:30・時刻は目安）" in summary and "説明会" in summary
+    assert "決算サプライズ" in summary
+    assert "▲ +14.8%" in summary and "▼ -8.6%" in summary
+    assert "$118,235" in summary and "仮想通貨は直近値・24時間比" in summary
+    assert "評価は一般的な傾向で、投資助言ではありません" in summary
+    # 残り使用量は警告時だけ出すため、十分な残高のモックでは出さない
+    assert "残り使用量" not in summary
+    cards = json.dumps(specs[2:], ensure_ascii=False)
+    assert '"注目"' not in cards and '"その他の見出し"' not in cards
+    # 一覧は全件見出しのみで要約は出さない(タップで詳細を開く)
+    small = next(r for r in mockdata._MOCK if r[1] == "small" and r[0] == "AI")
+    assert small[3] in cards and small[4] not in cards
+    assert '"text": "›"' not in cards and "評価する" not in cards and "詳細を読む" not in cards and "元記事" not in cards
 
 
 def test_help_mentions_schedule_and_new_genres(session, messenger):

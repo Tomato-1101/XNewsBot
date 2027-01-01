@@ -444,7 +444,7 @@ fi
 #  日付は YYYY-MM-DD で空白を含まないためクォートなし展開で安全)
 DDATE=$("$PY" -c "import json,sys; print(json.load(open(sys.argv[1]))['date'])" "$RAW" 2>/dev/null)
 DATE_OPT=""; [ -n "$DDATE" ] && DATE_OPT="--date $DDATE"
-# 読む本体の Web ページを作り、LINE より先に D1 へ届ける(届いた瞬間に「全部読む」を押しても開けるように)。
+# 見出しを押すと開く Web ページを作り、LINE より先に D1 へ届ける(届いた瞬間に押しても開けるように)。
 # D1 へ書く鍵はここでは持たない。クラウドでは外側(cloud/actions/lib.sh の sync_loop)が依頼ファイルを見て同期する。
 # 失敗・時間切れでも LINE は送る(ページは push が作り直し、最後の同期で少し遅れて開けるようになる)。
 prepare_pages() {

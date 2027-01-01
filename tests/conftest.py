@@ -25,22 +25,6 @@ def session():
         yield s
 
 
-@pytest.fixture(autouse=True)
-def phone_calls(monkeypatch):
-    """スマホ通知の依頼を記録するだけ(本物の Worker へ送らない)。"""
-    from types import SimpleNamespace
-
-    from xnewsbot import phone
-    calls: list[tuple] = []
-
-    def post(url, data=None, headers=None, timeout=None):
-        calls.append((url, data, headers))
-        return SimpleNamespace(status_code=200, json=lambda: {"ok": True, "sent": 1, "failed": 0})
-
-    monkeypatch.setattr(phone.requests, "post", post)
-    return calls
-
-
 class FakeMessenger:
     """spec を記録するだけ(LINE へは送らない)。"""
 

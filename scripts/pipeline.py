@@ -8,7 +8,7 @@
      [{"title","summary","importance","score","source_idxs"}] にして curated JSON を書く
   3) ingest  : キュレーション結果を DB に取り込む(slot は raw から自動・--slot で上書き可)
        python scripts/pipeline.py ingest --raw /tmp/xnews_raw.json --curated /tmp/xnews_curated.json
-  4) pages   : 読む本体の Web ページを作る(LINE が届いた時に開けるよう、送信より前)
+  4) pages   : 見出しから開く Web ページを作る(LINE が届いた時に開けるよう、送信より前)
        python scripts/pipeline.py pages --slot morning
   5) push    : LINE へ送信。定刻配信(全購読者)は --due、今すぐ配信(個人)は --user。
        python scripts/pipeline.py push --due  --slot morning   # 定刻(配信済みにする)
@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlmodel import select  # noqa: E402
 
 from xnewsbot import digest, newsfeeds, xclient  # noqa: E402
-from xnewsbot import articles, feature_tip, market, page, phone, schedule, trends, watch  # noqa: E402
+from xnewsbot import articles, feature_tip, market, page, schedule, trends, watch  # noqa: E402
 from xnewsbot import line_client as lc  # noqa: E402
 from xnewsbot.config import get_settings  # noqa: E402
 from xnewsbot.curator import parse_curated  # noqa: E402
@@ -954,7 +954,7 @@ def cmd_pages(args) -> None:
             targets = _due_subscribers(session, slot)
         for sub, now_local in targets:
             day = date.fromisoformat(args.date) if args.date else now_local.date()
-            # 送る物が無い回は作らない(いつも最新を開く場所が、空の回に置き換わらないように)
+            # 送る物が無い回は作らない
             if not has_any_news(session, day, slot):
                 print(f"  ページ: 購読者 {sub.id} は記事なし", file=sys.stderr)
                 continue
@@ -963,18 +963,11 @@ def cmd_pages(args) -> None:
     print(f"pages 完了 ({len(targets)} 名)", file=sys.stderr)
 
 
-def _messenger(settings):
-    """LINE の送信役。LINE を使わない設定(line_delivery=False)なら None。"""
-    if not settings.line_delivery:
-        return None
-    if not settings.line_channel_access_token:
-        sys.exit("LINE_CHANNEL_ACCESS_TOKEN が未設定です。")
-    return lc.LineMessenger(settings.line_channel_access_token)
-
-
 def cmd_push(args) -> None:
     settings = get_settings()
-    messenger = _messenger(settings)
+    if not settings.line_channel_access_token:
+        sys.exit("LINE_CHANNEL_ACCESS_TOKEN が未設定です。")
+    messenger = lc.LineMessenger(settings.line_channel_access_token)
     default_slot = args.slot or slot_for_now(datetime.now(ZoneInfo(settings.default_tz)))
     # 収集〜送信が深夜0時を跨ぐと現在日にはダイジェストが無く空配信になるため、
     # deliver.sh は raw の日付を --date で渡してくる(省略時は従来どおり現在日)。
@@ -1061,20 +1054,22 @@ def cmd_alert(args) -> None:
     グループ内の友だち人数分が課金される(実測3通)ため、無料枠200通/月を無駄にしない。
     """
     settings = get_settings()
-    messenger = _messenger(settings)
+    if not settings.line_channel_access_token:
+        sys.exit("LINE_CHANNEL_ACCESS_TOKEN が未設定です。")
+    messenger = lc.LineMessenger(settings.line_channel_access_token)
     init_db()
     with get_session() as session:
         subs = session.exec(
             select(Subscriber).where(Subscriber.is_onboarded == True)  # noqa: E712
         ).all()
-        targets = {sub.line_user_id: sub.id for sub in subs if resolve_enabled_genres(sub.enabled_genres)}
+        targets = [sub.line_user_id for sub in subs if resolve_enabled_genres(sub.enabled_genres)]
     if not targets:
         print("アラート対象なし", file=sys.stderr)
         sys.exit(EXIT_NO_TARGET)
     from sqlalchemy.exc import IntegrityError
     from uuid import NAMESPACE_URL, uuid5
     failed = False
-    for to, sub_id in targets.items():
+    for to in targets:
         # pushに成功した通知だけを日単位で記録。並行プロセスは一意キーで排除する。
         key = f"{_today(settings).isoformat()}:{to}"
         with get_session() as session:
@@ -1092,10 +1087,7 @@ def cmd_alert(args) -> None:
         try:
             retry_key = str(uuid5(NAMESPACE_URL, f"xnewsbot-delivery-alert:{key}"))
             try:
-                if messenger:
-                    messenger.push(to, [lc.text_spec(args.text)], retry_key=retry_key)
-                else:
-                    phone.notify(sub_id, _today(settings), "morning", "ニュースbotからのお知らせ", args.text, alert=True)
+                messenger.push(to, [lc.text_spec(args.text)], retry_key=retry_key)
             except Exception as e:
                 # LINEは同じretry keyを受理済みなら409を返す。応答だけ失われた再試行でも重複させない。
                 if getattr(e, "status", None) != 409:

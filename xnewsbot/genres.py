@@ -319,7 +319,7 @@ def is_recap_day(genre: str, day) -> bool:
 
 
 def empty_note(genre: str) -> str:
-    """その日のニュースが0件のときページの末尾に出す文(無ければ空)。"""
+    """その日のニュースが0件のとき1通目に出す文(無ければ空)。"""
     return GENRES.get(genre, {}).get("empty_note", "")
 
 

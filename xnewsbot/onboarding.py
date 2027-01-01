@@ -144,10 +144,13 @@ def _try_command(session, messenger, sub: Subscriber, text: str, reply_token: st
         grouped = mockdata.get_or_seed(session)
         messenger.reply(reply_token,
                         [lc.text_spec(mockdata.WARNING)]
-                        + lc.digest_specs(grouped, slot=mockdata.MOCK_SLOT, digest_date=mockdata.MOCK_DATE,
-                                          page_url=page.page_url(0, mockdata.MOCK_DATE, mockdata.MOCK_SLOT),
+                        + lc.digest_specs(grouped, greeting=False, market=mockdata.MOCK_MARKET,
+                                          schedule=mockdata.MOCK_SCHEDULE,
                                           x_usage=mockdata.MOCK_X_USAGE,
-                                          line_quota=mockdata.MOCK_LINE_QUOTA))
+                                          line_quota=mockdata.MOCK_LINE_QUOTA,
+                                          page_url=page.page_url(0, mockdata.MOCK_DATE, mockdata.MOCK_SLOT),
+                                          # 先頭の警告文と合わせて reply の上限(5通)に収める
+                                          max_messages=lc.MAX_MESSAGES - 1))
         return True
     if text in _DELIVER_WORDS:
         # 「今すぐ配信」ボタンと同じ。今この瞬間の最新を収集→キュレーション→送信する。
@@ -512,9 +515,8 @@ def _help_spec() -> dict:
     return lc.text_spec(
         "【XNewsBotの使い方】\n"
         "毎日、設定した時間に X(Twitter)やニュースから集めた記事をお届けします。\n"
-        "・届くのは1通だけです。今日の要点と「全部読む」ボタンが付いています\n"
-        "・押すとニュースのページが開きます。見出しを押すと、その場で本文が開きます（トークには何も送られません）\n"
-        "・市況・今日の予定・決算・AI解説もページにあります\n"
+        "・1通目: 今日の要点・市況（仮想通貨を含む）・今日の予定（経済指標や決算など）\n"
+        "・2通目から: ジャンルごとのニュース見出し（重要=太字／通常=細字）。見出しをタップするとページが開いて、詳細とAI解説が読めます（トークには何も送られません）\n"
         "・3本柱は「マーケット」「実用AI」「テック・ロボ」です\n\n"
         "「メニュー」と送ると、ジャンルや朝/夜の時刻をいつでも変更できます。",
         lc.menu_quick_reply(),

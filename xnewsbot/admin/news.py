@@ -74,7 +74,7 @@ def _item_dict(it: NewsItem, now: datetime) -> dict:
 
 
 def _market_rows(market: list[dict]) -> list[dict]:
-    """市況の表示行(ニュースのページと同じ書式)。終値が無い行は出さない。"""
+    """市況の表示行(LINE の要点バブルと同じ書式)。終値が無い行は出さない。"""
     rows = []
     for m in market:
         label = str(m.get("label") or m.get("key") or "")

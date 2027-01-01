@@ -1,4 +1,4 @@
-"""その日のニュースを読む Web ページ(購読者ごとに1枚)。LINE の「全部読む」と要点の行から開く。
+"""その日のニュースを読む Web ページ(購読者ごとに1枚)。LINE の見出しから、その記事を開いた状態で開く。
 
 ここが HTML を組み立てて kv(`page:<YYYYMMDD>:<slot>:<購読者id>`)に置き、Cloudflare Worker は署名を確かめて
 そのまま返すだけにする(cloud/worker/src/page.ts)。見た目と市況・決算の並べ方を Worker に二重に持たせないため。
@@ -16,7 +16,7 @@ import hashlib
 import hmac
 import logging
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -35,8 +35,6 @@ log = logging.getLogger(__name__)
 MAX_SOURCES = 3
 US_EARNINGS_OPEN = 8     # 米国の決算予定で最初から見せる行数(残りは「ほか N 社」を押すと開く)
 SURPRISE_OPEN = 5        # 決算サプライズも同じ
-# 時刻が「21:30」「翌03:00」でない予定(昼ごろ・寄り前・引け後)の at は近似なので、過ぎても3時間は出す
-SCHEDULE_APPROX_GRACE = timedelta(hours=3)
 COUNTRY_LABELS = {"JP": "日本", "US": "米国"}
 KV_DDL = ("CREATE TABLE IF NOT EXISTS kv (key VARCHAR NOT NULL PRIMARY KEY, value TEXT NOT NULL, "
           "updated_at VARCHAR NOT NULL)")
@@ -49,22 +47,15 @@ _env = Environment(loader=FileSystemLoader(Path(__file__).resolve().parent / "te
 
 def _sig(secret: str, sub_id: int, d: date, slot: str) -> str:
     """Worker(page.ts)と同じ計算。鍵は LINE のチャネルシークレット(Actions と Worker の両方に既にある)。"""
-    return _mac(secret, f"xnewsbot-page:v1:{sub_id}:{d:%Y%m%d}:{slot}")
-
-
-def _mac(secret: str, msg: str) -> str:
+    msg = f"xnewsbot-page:v1:{sub_id}:{d:%Y%m%d}:{slot}"
     return hmac.new(secret.encode(), msg.encode(), hashlib.sha256).hexdigest()[:32]
 
 
-def _secret() -> str:
-    secret = get_settings().line_channel_secret
-    if not secret:
-        raise RuntimeError("LINE_CHANNEL_SECRET が未設定のため、ニュースのページの URL を作れません")
-    return secret
-
-
 def page_url(sub_id: int, d: date, slot: str) -> str:
-    return f"{get_settings().page_base_url.rstrip('/')}/n/{d:%Y%m%d}-{slot}-{sub_id}-{_sig(_secret(), sub_id, d, slot)}"
+    s = get_settings()
+    if not s.line_channel_secret:
+        raise RuntimeError("LINE_CHANNEL_SECRET が未設定のため、ニュースのページの URL を作れません")
+    return f"{s.page_base_url.rstrip('/')}/n/{d:%Y%m%d}-{slot}-{sub_id}-{_sig(s.line_channel_secret, sub_id, d, slot)}"
 
 
 def existing_url(session: Session, sub_id: int, d: date, slot: str) -> str | None:
@@ -76,11 +67,6 @@ def existing_url(session: Session, sub_id: int, d: date, slot: str) -> str | Non
         session.rollback()
         log.warning("作ってあるページを調べられず: %s", type(e).__name__)
     return None
-
-
-def home_path(sub_id: int) -> str:
-    """いつも最新の回を開く場所(ホーム画面のアイコンと通知が開く)。"""
-    return f"/n/home-{sub_id}-{_mac(_secret(), f'xnewsbot-home:v1:{sub_id}')}"
 
 
 def kv_key(sub_id: int, d: date, slot: str) -> str:
@@ -130,20 +116,6 @@ def _market_row(m: dict) -> dict | None:
     except (TypeError, ValueError):
         return {"label": label, "value": value, "change": "—", "trend": "flat"}
     return {"label": label, "value": value, "change": f"{v:+.2f}{unit}", "trend": _trend(v)}
-
-
-def _upcoming(events: list[dict], now: datetime) -> list[dict]:
-    """at 順(at 無しは最後)。作った時点で過ぎている予定と、名前の無い予定は出さない。"""
-    rows = []
-    for ev in events:
-        if not ev.get("name"):
-            continue
-        at = lc._parse_time(ev.get("at")) if ev.get("at") else None
-        approx = not re.fullmatch(r"翌?\d{1,2}:\d{2}", str(ev.get("time_label") or ""))
-        if at is None or at + (SCHEDULE_APPROX_GRACE if approx else timedelta(0)) >= now:
-            rows.append((at, ev))
-    rows.sort(key=lambda p: (p[0] is None, p[0] or now))
-    return [ev for _at, ev in rows]
 
 
 def _event_row(ev: dict, name: str | None = None) -> dict:
@@ -220,7 +192,7 @@ def market_context(market: list[dict] | None, schedule: list[dict] | None, now: 
     """市況・今日の予定・決算予定・決算サプライズ。無い節は空(テンプレートが出さない)。"""
     schedule = schedule or []
     rows = [(m, r) for m in market or [] if (r := _market_row(m))]
-    up = _upcoming([ev for ev in schedule if ev.get("kind") != "surprise"], now)
+    up = [ev for _at, ev in lc._upcoming([ev for ev in schedule if ev.get("kind") != "surprise"], now)]
     earnings = [ev for ev in up if ev.get("kind") in ("earnings", "ir")]
     return {
         "market": [r for _m, r in rows],
@@ -233,12 +205,6 @@ def market_context(market: list[dict] | None, schedule: list[dict] | None, now: 
 
 
 # ---------------------------------------------------------------- 記事
-
-def _tip_label(item: NewsItem) -> str:
-    """「今日のClaude Tips」か「今日のCodex Tips」。出典の名前(feature_tip.as_curated の media)から読む。"""
-    media = next((s.get("media") or "" for s in item.source_tweets or []), "")
-    return f"今日の{media.removesuffix(' 公式')} Tips" if media.endswith(" 公式") else ""
-
 
 def _sources(item: NewsItem) -> list[dict]:
     """出典(名前と URL)。同じ URL は1つにし、開けない形の URL は名前だけ出す。"""
@@ -282,7 +248,7 @@ def _article(item: NewsItem, tz: ZoneInfo) -> dict:
 
 def render(grouped: dict[str, list[NewsItem]], *, d: date, slot: str, now: datetime, tz: str = lc.DEFAULT_TZ,
            market: list[dict] | None = None, schedule: list[dict] | None = None,
-           empty_genres: list[str] | None = None, notice: str = "", home: str = "") -> str:
+           empty_genres: list[str] | None = None, notice: str = "") -> str:
     """ページの HTML。grouped の順(=genres.toml の順)にジャンルを並べ、中は重要 → 通常(rank 順)。"""
     zone = ZoneInfo(tz)
     sections = []
@@ -290,7 +256,7 @@ def render(grouped: dict[str, list[NewsItem]], *, d: date, slot: str, now: datet
         if not items:
             continue
         ordered = sorted(items, key=lambda it: (it.importance != "big", it.rank))
-        sections.append({"label": (_tip_label(ordered[0]) if g in TIP_KEYS else "") or lc._genre_label(g),
+        sections.append({"label": (lc._tip_heading(ordered[0]) if g in TIP_KEYS else "") or lc._genre_label(g),
                          "articles": [_article(it, zone) for it in ordered]})
     try:
         figures = market_context(market, schedule, now)
@@ -301,7 +267,7 @@ def render(grouped: dict[str, list[NewsItem]], *, d: date, slot: str, now: datet
     return _env.get_template("page.html").render(
         heading=lc.edition_heading(d, slot), total=sum(len(s["articles"]) for s in sections), sections=sections,
         notes=[f"{lc._genre_label(g)}: {empty_note(g)}" for g in empty_genres or [] if empty_note(g)],
-        disclaimer=lc.DISCLAIMER, notice=notice, home=home, script=script,
+        disclaimer=lc.DISCLAIMER, notice=notice, script=script,
         script_hash=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode(),
         **figures)
 
@@ -311,5 +277,5 @@ def build_for(session: Session, sub: Subscriber, d: date, slot: str, now: dateti
     grouped = digest.assemble_for_genres(session, display_genres(sub.enabled_genres), d, slot)
     empty = [g for g, items in grouped.items() if not items and digest.get_genre_digest(session, g, d, slot)]
     html = render(grouped, d=d, slot=slot, now=now, tz=sub.tz, market=digest.get_market(session, d, slot),
-                  schedule=digest.get_schedule(session, d, slot), empty_genres=empty, home=home_path(sub.id))
+                  schedule=digest.get_schedule(session, d, slot), empty_genres=empty)
     return page_url(sub.id, d, slot), save(session, kv_key(sub.id, d, slot), html)
