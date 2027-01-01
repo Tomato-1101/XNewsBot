@@ -124,6 +124,7 @@ footer { padding-top: 32px; padding-bottom: 48px; font-size: 13px; line-height: 
   {% if notice %}
   <p class="notice">{{ notice }}</p>
   {% endif %}
+  <p class="notice" id="missing" hidden>ニュースが配信し直されたため、選んだ記事はこのページにありません。</p>
   <p class="lead">全{{ total }}件。見出しを押すと、その場で本文が開きます。</p>
   {% if has_market %}
   <section id="market">

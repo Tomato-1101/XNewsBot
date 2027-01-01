@@ -32,6 +32,7 @@
     var a = new URLSearchParams(location.search).get("a");
     var target = a && /^[0-9a-f]{8}$/.test(a) && document.getElementById("a-" + a);
     if (target) { target.open = true; target.scrollIntoView(); }
+    else if (a) document.getElementById("missing").hidden = false;
   }
 
   // --- ジャンルの一覧: 選ぶ・外を押すと閉じる ---
