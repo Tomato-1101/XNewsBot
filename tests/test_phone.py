@@ -57,6 +57,13 @@ def test_notify_failure_raises_without_leaking_the_url(monkeypatch):
     with pytest.raises(RuntimeError) as e:
         phone.notify(1, D, "morning", "t", "b")
     assert "/n/" not in str(e.value)
+
+    def down(url, **k):
+        raise phone.requests.ConnectionError(f"Max retries exceeded with url: {url}")
+    monkeypatch.setattr(phone.requests, "post", down)
+    with pytest.raises(RuntimeError) as e:
+        phone.notify(1, D, "morning", "t", "b")
+    assert "/n/" not in str(e.value) and e.value.__suppress_context__
     _answer(monkeypatch, sent=0, failed=2)
     with pytest.raises(RuntimeError):
         phone.notify(1, D, "morning", "t", "b")
@@ -76,7 +83,7 @@ def test_without_line_only_the_phone_is_notified(session, monkeypatch, no_line, 
     digest.ingest_curated(session, "AI", D, "morning", parse_curated(curated_items(1, 1)), make_tweets(3))
     sub = _sub(session)
     scheduler.deliver_to_subscriber(session, sub, "morning", messenger=None, now_local=NOW)
-    assert json.loads(phone_calls[0][1]) == {"title": "6月8日(月) 朝のニュース", "body": "大ニュース0", "page": True}
+    assert json.loads(phone_calls[0][1]) == {"title": "6月8日(月) 朝のニュース", "body": "大ニュース0", "kind": "news"}
     assert sub.last_morning_on == D
     # 知らせる手段がこれだけなので、失敗したら配信済みにせず復旧の回に任せる
     sub.last_morning_on = None
@@ -91,8 +98,23 @@ def test_alert_without_line_goes_to_the_phone_once_a_day(session, monkeypatch, n
     monkeypatch.setattr(pipeline, "get_session", lambda: session)
     for _ in range(2):
         pipeline.cmd_alert(SimpleNamespace(text="失敗しました"))
-    assert [json.loads(c[1]) for c in phone_calls] == [{"title": "ニュースの更新に失敗", "body": "失敗しました", "page": False}]
+    assert [json.loads(c[1]) for c in phone_calls] == [{"title": "ニュースbotからのお知らせ", "body": "失敗しました", "kind": "alert"}]
     assert session.exec(select(DeliveryAlert)).one().sent
+
+
+@pytest.mark.parametrize("prepared", [True, False])
+def test_line_is_sent_even_when_the_page_cannot_be_built(session, messenger, monkeypatch, prepared):
+    digest.ingest_curated(session, "AI", D, "morning", parse_curated(curated_items(1, 1)), make_tweets(3))
+    sub = _sub(session)
+    if prepared:
+        page.build_for(session, sub, D, "morning", NOW)
+    monkeypatch.setattr(page, "render", lambda *a, **k: 1 / 0)
+    [spec] = scheduler.deliver_to_subscriber(session, sub, "morning", messenger=messenger, now_local=NOW)
+    assert len(messenger.pushes) == 1 and sub.last_morning_on == D
+    if prepared:
+        assert page.page_url(sub.id, D, "morning") in json.dumps(spec)
+    else:
+        assert spec["type"] == "text" and "・大ニュース0" in spec["text"] and "http" not in spec["text"]
 
 
 def test_page_links_to_home_only_for_real_subscribers(session):

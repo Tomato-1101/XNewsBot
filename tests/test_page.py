@@ -115,6 +115,8 @@ def test_sources_dedupe_and_time_in_local_timezone():
     a = page._article(it, JST)
     assert [s["name"] for s in a["sources"]] == ["日経", "ロイター", "AP"]
     assert a["meta"] == "日経・ロイター ほか1件　6/8 05:30"
+    same = _item(source_tweets=[{"media": "Claude 公式", "url": "https://a.example/1"}, {"media": "Claude 公式", "url": "https://a.example/2"}])
+    assert page._article(same, JST)["meta"] == "Claude 公式"
 
 
 def test_mock_page_shows_every_part():
@@ -139,6 +141,11 @@ def test_market_rows():
         ("ドル円", "149.50円", "+0.00%", "flat"),         # -0.00 にしない
         ("米10年債", "4.25%", "+0.03pt", "up"), ("ビットコイン", "$118,235", "—", "flat")]
     assert rows["has_crypto"] is True
+
+
+def test_broken_market_data_does_not_hide_the_news():
+    html = _render({"AI": [_item("読みたい記事")]}, market=["壊れた形"])
+    assert "読みたい記事" in html and 'id="market"' not in html
 
 
 def test_schedule_sorted_and_past_removed():
@@ -196,6 +203,8 @@ def test_pages_command_builds_only_for_undelivered(session, monkeypatch, capsys)
     assert ["非公開の動き" in pages[k] for k in sorted(pages)] == [False, True]   # 選んだ人のページにだけ入る
     assert "/n/" not in capsys.readouterr().err       # 開くための URL をログに残さない
     pipeline.cmd_pages(SimpleNamespace(slot="morning", user="U3", date=None))   # 今すぐ配信(個人)は配信済みでも作る
+    assert session.execute(text("SELECT count(*) FROM kv")).scalar() == 3
+    pipeline.cmd_pages(SimpleNamespace(slot="evening", user="U3", date=None))    # 記事の無い回は作らない
     assert session.execute(text("SELECT count(*) FROM kv")).scalar() == 3
     with pytest.raises(SystemExit):
         pipeline.cmd_pages(SimpleNamespace(slot="morning", user="いない", date=None))

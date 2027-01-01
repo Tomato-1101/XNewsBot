@@ -14,6 +14,7 @@ import base64
 import gzip
 import hashlib
 import hmac
+import logging
 import re
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -28,6 +29,8 @@ from . import line_client as lc
 from .config import get_settings
 from .genres import TIP_KEYS, display_genres, empty_note
 from .models import NewsItem, Subscriber
+
+log = logging.getLogger(__name__)
 
 MAX_SOURCES = 3
 US_EARNINGS_OPEN = 8     # 米国の決算予定で最初から見せる行数(残りは「ほか N 社」を押すと開く)
@@ -62,6 +65,17 @@ def _secret() -> str:
 
 def page_url(sub_id: int, d: date, slot: str) -> str:
     return f"{get_settings().page_base_url.rstrip('/')}/n/{d:%Y%m%d}-{slot}-{sub_id}-{_sig(_secret(), sub_id, d, slot)}"
+
+
+def existing_url(session: Session, sub_id: int, d: date, slot: str) -> str | None:
+    """もう作ってあるページの URL。無い・調べられない時は None。"""
+    try:
+        if session.execute(text("SELECT 1 FROM kv WHERE key = :k"), {"k": kv_key(sub_id, d, slot)}).first():
+            return page_url(sub_id, d, slot)
+    except Exception as e:
+        session.rollback()
+        log.warning("作ってあるページを調べられず: %s", type(e).__name__)
+    return None
 
 
 def home_path(sub_id: int) -> str:
@@ -251,6 +265,7 @@ def _when(item: NewsItem, tz: ZoneInfo) -> str:
 
 def _article(item: NewsItem, tz: ZoneInfo) -> dict:
     sources = _sources(item)
+    names = list(dict.fromkeys(s["name"] for s in sources))
     tip = item.genre in TIP_KEYS
     return {
         "id": lc.title_hash(item.title), "title": item.title, "big": item.importance == "big",
@@ -260,8 +275,7 @@ def _article(item: NewsItem, tz: ZoneInfo) -> dict:
         "body": item.detail or ("" if tip else item.summary),
         "score": (item.score or 0) // 10 if tip else None,
         "sources": sources[:MAX_SOURCES],
-        "meta": "　".join(p for p in ("・".join(s["name"] for s in sources[:2])
-                                      + (f" ほか{len(sources) - 2}件" if len(sources) > 2 else ""),
+        "meta": "　".join(p for p in ("・".join(names[:2]) + (f" ほか{len(names) - 2}件" if len(names) > 2 else ""),
                                       _when(item, tz)) if p),
     }
 
@@ -278,13 +292,18 @@ def render(grouped: dict[str, list[NewsItem]], *, d: date, slot: str, now: datet
         ordered = sorted(items, key=lambda it: (it.importance != "big", it.rank))
         sections.append({"label": (_tip_label(ordered[0]) if g in TIP_KEYS else "") or lc._genre_label(g),
                          "articles": [_article(it, zone) for it in ordered]})
+    try:
+        figures = market_context(market, schedule, now)
+    except Exception:   # 取得元の形が変わっても、記事は読めるようにする
+        log.exception("市況・予定を組み立てられず、その節なしで出す")
+        figures = market_context(None, None, now)
     script = (Path(_env.loader.searchpath[0]) / "page.js").read_text(encoding="utf-8")
     return _env.get_template("page.html").render(
         heading=lc.edition_heading(d, slot), total=sum(len(s["articles"]) for s in sections), sections=sections,
         notes=[f"{lc._genre_label(g)}: {empty_note(g)}" for g in empty_genres or [] if empty_note(g)],
         disclaimer=lc.DISCLAIMER, notice=notice, home=home, script=script,
         script_hash=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode(),
-        **market_context(market, schedule, now))
+        **figures)
 
 
 def build_for(session: Session, sub: Subscriber, d: date, slot: str, now: datetime) -> tuple[str, int]:

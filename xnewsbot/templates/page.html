@@ -102,7 +102,7 @@ h3 { padding-top: 16px; font-size: 14px; line-height: 1.6; color: var(--sub); }
 .status:empty { display: none; }
 .status { padding: 0 0 12px; font-size: 14px; color: var(--sub); }
 .explain-text { margin: 0 0 16px; padding: 12px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; white-space: pre-line; }
-.phone { margin-top: 32px; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 14px; }
+.phone { min-height: 113px; margin-top: 32px; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 14px; }
 .lead + .phone { margin-top: 16px; }
 .phone button { min-height: 44px; margin-top: 12px; padding: 0 16px; font-size: 14px; color: var(--accent); background: transparent; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
 footer { padding-top: 32px; padding-bottom: 48px; font-size: 13px; line-height: 1.7; color: var(--sub); }
@@ -152,9 +152,8 @@ footer { padding-top: 32px; padding-bottom: 48px; font-size: 13px; line-height: 
     {{ rows(schedule) }}
     {% endif %}
     {% if surprises %}
-    <h3>決算サプライズ</h3>
     {% for c in surprises %}
-    <h3>{{ c.title }}</h3>
+    <h3>決算サプライズ（{{ c.title }}）</h3>
     {{ moves(c.rows) }}
     {% if c.rest %}
     <details class="more"><summary>ほか {{ c.rest|length }} 件</summary>{{ moves(c.rest) }}</details>

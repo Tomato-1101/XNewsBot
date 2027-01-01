@@ -381,19 +381,23 @@ def _point_row(item: NewsItem, page_url: str) -> dict:
             ]}
 
 
-def digest_specs(grouped: dict[str, list[NewsItem]], *, slot: str | None, digest_date: date, page_url: str,
+def digest_specs(grouped: dict[str, list[NewsItem]], *, slot: str | None, digest_date: date, page_url: str | None,
                  x_usage: dict | None = None, line_quota: dict | None = None) -> list[dict]:
     """配信メッセージ(1通)。今日の要点と、ニュースのページ(xnewsbot/page.py)を開くボタンだけを出す。
 
     記事の本文・市況・予定・決算はページで読む。トークで詳細を返すと、返事は必ず一番下に出るので、
     1本読むたびに見出しまで戻ることになる(2027-01 本人の指摘)。URL を開くだけなら何も送信されず、
-    閉じれば元の位置に戻る。残り使用量は警告・取得失敗の時だけ出す。全ジャンル0件ならテキスト1通。"""
+    閉じれば元の位置に戻る。残り使用量は警告・取得失敗の時だけ出す。全ジャンル0件ならテキスト1通。
+    page_url=None(ページを作れなかった日)は、要点の見出しだけを文字で送る。"""
     items = [it for its in grouped.values() for it in its]
     if not items:
         return [text_spec("本日は対象ジャンルのニュースが見つかりませんでした。")]
     total = len(items)
     heading = edition_heading(digest_date, slot)
     points = _pick_points(grouped)
+    if page_url is None:
+        lines = [f"・{it.title[:POINT_TITLE_MAX]}" for it in points or items[:POINTS_MAX]]
+        return [text_spec("\n".join([heading, "", *lines, "", f"全{total}件。今日はニュースのページを作れなかったため、要点だけを送ります。"]))]
     contents: list[dict] = [
         {"type": "text", "text": heading, "size": "lg", "weight": "bold", "color": TITLE_COLOR, "wrap": True}]
     if points:

@@ -131,6 +131,12 @@ describe("入口と署名", () => {
     expect(await res.text()).toBe("OK");
   });
 
+  it("LINE を使わない設定なら、受け取るだけで何も返さない", async () => {
+    env.LINE_DELIVERY = "off";
+    expect((await post([follow(), msg("今すぐ配信")])).status).toBe(200);
+    expect(calls).toHaveLength(0);
+  });
+
   it("署名が違う・無い・base64 でないと 400 で、何も処理しない", async () => {
     for (const signature of [sign("別の本文"), "", "***"]) {
       expect((await post([follow()], { signature })).status).toBe(400);

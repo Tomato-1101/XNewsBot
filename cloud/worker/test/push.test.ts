@@ -94,7 +94,7 @@ describe("通知を送る", () => {
     status = (u) => (u.endsWith("gone") ? 410 : u.endsWith("busy") ? 500 : 201);
     expect(await (await notify()).json()).toEqual({ ok: true, sent: 1, failed: 1 });
     expect(pushes()).toEqual(["https://fcm.googleapis.com/busy", APPLE]);
-    expect(await (await req(`${HOME}/message`)).json()).toEqual({ title: "見出し", body: "本文" });
+    expect(await (await req(`${HOME}/message`)).json()).toEqual([{ kind: "news", title: "見出し", body: "本文", age: expect.any(Number) }]);
     const auth = (sent.find((s) => s.url === APPLE)!.init.headers as any).Authorization as string;
     const [, h, c, s] = /^vapid t=([\w-]+)\.([\w-]+)\.([\w-]+), k=B/.exec(auth)!;
     expect(JSON.parse(Buffer.from(c, "base64url").toString()).aud).toBe("https://web.push.apple.com");
@@ -107,6 +107,15 @@ describe("通知を送る", () => {
       expect(r.status).toBe(403);
     }
     expect(sent).toEqual([]);
+  });
+  it("D1 が読めない時は、少し後に開くよう案内する", async () => {
+    env.DB = { prepare: () => { throw new Error("D1_ERROR"); } } as any;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const p of [DAY, HOME]) {
+      const r = await req(p);
+      expect(r.status).toBe(503);
+      expect(await r.text()).toContain("もう一度開いてください");
+    }
   });
   it("まだ開けないページは知らせない", async () => {
     await add(APPLE);

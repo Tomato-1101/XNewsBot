@@ -954,6 +954,10 @@ def cmd_pages(args) -> None:
             targets = _due_subscribers(session, slot)
         for sub, now_local in targets:
             day = date.fromisoformat(args.date) if args.date else now_local.date()
+            # 送る物が無い回は作らない(いつも最新を開く場所が、空の回に置き換わらないように)
+            if not has_any_news(session, day, slot):
+                print(f"  ページ: 購読者 {sub.id} は記事なし", file=sys.stderr)
+                continue
             _url, size = page.build_for(session, sub, day, slot, now_local)  # URL は開ける人を絞る鍵なのでログに出さない
             print(f"  ページ: 購読者 {sub.id} {day} {slot} {size} バイト", file=sys.stderr)
     print(f"pages 完了 ({len(targets)} 名)", file=sys.stderr)
@@ -1091,7 +1095,7 @@ def cmd_alert(args) -> None:
                 if messenger:
                     messenger.push(to, [lc.text_spec(args.text)], retry_key=retry_key)
                 else:
-                    phone.notify(sub_id, _today(settings), "morning", "ニュースの更新に失敗", args.text, needs_page=False)
+                    phone.notify(sub_id, _today(settings), "morning", "ニュースbotからのお知らせ", args.text, alert=True)
             except Exception as e:
                 # LINEは同じretry keyを受理済みなら409を返す。応答だけ失われた再試行でも重複させない。
                 if getattr(e, "status", None) != 409:

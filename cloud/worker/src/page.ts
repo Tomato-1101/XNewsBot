@@ -6,7 +6,7 @@ import {
 } from "./events";
 import { ICON_PNG } from "./icon";
 import type { Env } from "./line";
-import { SERVICE_WORKER, addDevice, messageKey, publicKey, removeDevice, sendAll } from "./push";
+import { SERVICE_WORKER, addDevice, messages, publicKey, removeDevice, sendAll } from "./push";
 import { type Item, titleHash } from "./specs";
 
 const PATH = /^\/n\/(\d{4})(\d{2})(\d{2})-(morning|evening)-(\d{1,15})-([0-9a-f]{32})(\/explain|\/notify)?$/;
@@ -66,6 +66,16 @@ async function unpack(value: string): Promise<string> {
 }
 
 export async function handlePage(env: Env, request: Request, url: URL, now: Date = new Date()): Promise<Response> {
+  try {
+    return await route(env, request, url, now);
+  } catch (e) {
+    // 取り込み中などで D1 が短く読めない時
+    console.error("ページの処理に失敗", e);
+    return message("いまは開けません。1〜2分たってから、もう一度開いてください。", 503);
+  }
+}
+
+async function route(env: Env, request: Request, url: URL, now: Date): Promise<Response> {
   if (url.pathname === "/n/icon.png") {
     return new Response(Uint8Array.from(atob(ICON_PNG), (c) => c.charCodeAt(0)),
       { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" } });
@@ -121,8 +131,7 @@ async function handleHome(
   }
   if (!read) return message("ページが見つかりません。", 404);
   if (action === "/message") {
-    const v = await env.DB.prepare("SELECT value FROM kv WHERE key = ?").bind(messageKey(subId)).first<string>("value");
-    return json(v ? JSON.parse(v) : {});
+    return json(await messages(env.DB, subId, now));
   }
   if (action === "/manifest") {
     const body = {
@@ -150,12 +159,12 @@ async function handleNotify(env: Env, request: Request, url: URL, subId: number,
   if (request.method !== "POST" || !(await verify(env.LINE_CHANNEL_SECRET, `xnewsbot-notify:v1:${key}:${body}`,
     request.headers.get("X-Signature") ?? ""))) return json({ ok: false }, 403);
   if (!publicKey(env)) return json({ ok: false, error: "VAPID_PRIVATE_JWK が未設定" }, 503);
-  const { title, body: text, page } = JSON.parse(body) as { title: string; body: string; page: boolean };
+  const { title, body: text, kind } = JSON.parse(body) as { title: string; body: string; kind: "news" | "alert" };
   // 開けないページを知らせない(D1 への反映が遅れている時)
-  if (page && !(await env.DB.prepare("SELECT 1 AS n FROM kv WHERE key = ?").bind(key).first())) {
+  if (kind !== "alert" && !(await env.DB.prepare("SELECT 1 AS n FROM kv WHERE key = ?").bind(key).first())) {
     return json({ ok: false, error: "ページがまだ無い" }, 409);
   }
-  return json({ ok: true, ...(await sendAll(env, subId, JSON.stringify({ title, body: text }), url.origin, now)) });
+  return json({ ok: true, ...(await sendAll(env, subId, kind === "alert" ? "alert" : "news", title, text, url.origin, now)) });
 }
 
 /** その日・スロットの記事のうち、見出しの目印が一致するもの(id や順番は取り込み直しで別の記事を指すので使わない)。 */

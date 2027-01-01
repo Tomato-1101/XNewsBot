@@ -129,6 +129,16 @@ def test_run_explain_without_destination_does_not_push(session, monkeypatch):
     assert row.status == "done"
 
 
+def test_run_explain_never_pushes_when_line_is_off(session, monkeypatch):
+    row = _claimed(session)
+    monkeypatch.setattr(explain, "generate", lambda payload: GOOD)
+    monkeypatch.setattr(run_explain, "get_settings", lambda: type("S", (), {"line_delivery": False}))
+    m = FakeMessenger()
+    assert run_explain.run(row.id, messenger=m, session_factory=_factory(session)) == 0
+    session.refresh(row)
+    assert row.status == "done" and m.pushes == []
+
+
 def test_run_explain_skips_rows_that_are_not_running(session, monkeypatch):
     row = _claimed(session, status="done")
     monkeypatch.setattr(explain, "generate", lambda payload: pytest.fail("作り直さない"))

@@ -33,6 +33,8 @@ def run(explanation_id: int, messenger=None, session_factory=None) -> int:
             print(f"run_explain: id={explanation_id} は {row.status}(作成中ではない)ので何もしない")
             return 0
         item_id, token, to = row.news_item_id, row.claim_token, row.push_to
+    if to and not get_settings().line_delivery:
+        to = ""      # できあがりはニュースのページで読む
     if to:
         if messenger is None:
             messenger = lc.LineMessenger(get_settings().line_channel_access_token)

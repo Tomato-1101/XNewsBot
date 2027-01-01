@@ -58,20 +58,29 @@ export async function removeDevice(db: D1Database, subId: number, endpoint: unkn
   if (typeof endpoint === "string") await del(db, await deviceKey(subId, endpoint));
 }
 
-export const messageKey = (subId: number) => `pushmsg:${subId}`;
+export type Kind = "news" | "alert";
+// 続けて届いた時に片方の文面が消えないよう、種類ごとに置く
+const messageKey = (subId: number, kind: Kind) => `pushmsg:${subId}:${kind}`;
+
+/** 端末が出す文面。新しい順。age は置いてからの秒数。 */
+export async function messages(db: D1Database, subId: number, now: Date): Promise<unknown[]> {
+  const { results } = await db.prepare("SELECT value, updated_at FROM kv WHERE key IN (?, ?) ORDER BY updated_at DESC")
+    .bind(messageKey(subId, "news"), messageKey(subId, "alert")).all<{ value: string; updated_at: string }>();
+  return results.map((r) => ({ ...JSON.parse(r.value), age: Math.floor((now.getTime() - Date.parse(r.updated_at)) / 1000) }));
+}
 
 /** その人の全端末へ送る。もう受け取れない端末(404/410)は登録を消す。 */
 export async function sendAll(
-  env: Env, subId: number, message: string, origin: string, now: Date,
+  env: Env, subId: number, kind: Kind, title: string, body: string, origin: string, now: Date,
 ): Promise<{ sent: number; failed: number }> {
-  await put(env.DB, messageKey(subId), message, now);
+  await put(env.DB, messageKey(subId, kind), JSON.stringify({ kind, title, body }), now);
   let sent = 0;
   let failed = 0;
   for (const d of await devices(env.DB, subId)) {
     try {
       const res = await fetch(d.value, {
         method: "POST",
-        headers: { Authorization: await authorization(env, d.value, origin, now), TTL: "43200", Urgency: "high", Topic: "news" },
+        headers: { Authorization: await authorization(env, d.value, origin, now), TTL: "43200", Urgency: "high", Topic: kind },
       });
       if (res.ok) sent++;
       else if (res.status === 404 || res.status === 410) await del(env.DB, d.key);
@@ -92,9 +101,14 @@ self.addEventListener("install", function () { self.skipWaiting(); });
 self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim()); });
 self.addEventListener("push", function (e) {
   e.waitUntil(fetch(HOME + "/message", { cache: "no-store" }).then(function (r) { return r.json(); })
-    .catch(function () { return {}; }).then(function (m) {
-      return self.registration.showNotification(m.title || "ニュースが更新されました",
-        { body: m.body || "", icon: "/n/icon.png", tag: "xnews", renotify: true });
+    .catch(function () { return []; }).then(function (list) {
+      // 続けて届いた分も落とさない: 一番新しい物と、10分以内に置かれた物を出す(同じ種類は上書き)
+      var show = list.filter(function (m, i) { return i === 0 || m.age < 600; });
+      if (!show.length) show = [{ kind: "news", title: "ニュースが更新されました", body: "" }];
+      return Promise.all(show.map(function (m, i) {
+        return self.registration.showNotification(m.title,
+          { body: m.body, icon: "/n/icon.png", tag: "xnews-" + m.kind, renotify: i === 0 });
+      }));
     }));
 });
 self.addEventListener("notificationclick", function (e) {

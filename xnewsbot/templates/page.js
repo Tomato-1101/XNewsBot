@@ -96,6 +96,8 @@
       }
       return;
     }
+    // アイコンから開いた人には最初に見せる。後から差し込むと見出しがずれて押し間違えるので、先に場所を取る
+    if (app && Notification.permission === "default") document.querySelector(".lead").after(box);
     fetch(home + "/push", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
       if (!s.key) return;
       return navigator.serviceWorker.register("/n/sw.js?h=" + encodeURIComponent(home), { scope: "/n/" }).then(function (reg) {
@@ -111,7 +113,6 @@
               });
               return api("POST", sub);   // サーバー側の登録が消えていても、開くたびに直る
             } else {
-              if (app) document.querySelector(".lead").after(box);   // アイコンから開いた人には最初に見せる
               text.textContent = "朝の更新を、この端末に通知できます。";
               button("通知を受け取る", function () {
                 return Notification.requestPermission().then(function (p) {

@@ -112,13 +112,20 @@ def deliver_to_subscriber(
     if skip_if_empty and not has_any_news(session, local_date, slot):
         return []
     # 読む本体は Web ページ。定刻配信では pipeline.py pages が先に作って届けてあり、ここは同じ場所に作り直すだけ
-    page_url, _size = page.build_for(session, sub, local_date, slot, now_local)
+    use_line = get_settings().line_delivery
+    try:
+        page_url, _size = page.build_for(session, sub, local_date, slot, now_local)
+    except Exception as e:
+        if not use_line:
+            raise
+        log.exception("ニュースのページを作れず user=%s: %s", sub.id, type(e).__name__)
+        session.rollback()
+        page_url = page.existing_url(session, sub.id, local_date, slot)   # 先に作った物があればそれを開く
     x_usage = digest.get_x_usage(session, local_date, slot)
     fetch_quota = getattr(messenger, "fetch_quota", None)
     line_quota = fetch_quota(sub.push_target) if fetch_quota else None
     specs = lc.digest_specs(grouped, slot=slot, digest_date=local_date, page_url=page_url,
                             x_usage=x_usage, line_quota=line_quota)
-    use_line = get_settings().line_delivery
     if use_line:
         messenger.push(sub.push_target, specs)  # push_to(グループ等)があればそこへ、無ければ1:1
     points = lc._pick_points(grouped)
@@ -136,6 +143,8 @@ def deliver_to_subscriber(
 
 
 def _build_messenger(settings: Settings):
+    if not settings.line_delivery:
+        return None
     if not settings.line_channel_access_token:
         log.warning("LINE_CHANNEL_ACCESS_TOKEN が未設定。配信をスキップ。")
         return None

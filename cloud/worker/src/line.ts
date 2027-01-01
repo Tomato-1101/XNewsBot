@@ -8,6 +8,8 @@ export interface Env {
   GITHUB_DISPATCH_TOKEN: string;
   /** スマホ通知の秘密鍵(scripts/make-vapid.mjs)。無ければ通知だけ使えない */
   VAPID_PRIVATE_JWK?: string;
+  /** "off" なら LINE のトークに何も返さない(Python 側の line_delivery と一緒に変える) */
+  LINE_DELIVERY?: string;
 }
 
 const LINE_API = "https://api.line.me/v2/bot";

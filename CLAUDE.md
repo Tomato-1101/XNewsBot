@@ -88,12 +88,17 @@ X(Twitter) 発ニュースを Claude Code でキュレーションし LINE Bot �
   - 監視アカウント(10-02 追加・現状維持, `xnewsbot/watch.py`、genres.toml の `watch = true`): 管理画面で登録した X アカウントの
     前回配信以降の投稿(RT・他人への返信を除く)を、候補があれば必ず独立の組でキュレーションする。
     取得期間は DB 横の `watch_state.json`。配信日の最初の取り込みだけ前進(同日の今すぐ更新では進めない)。
-- LINE の段組み(2026-12-08 B1 刷新、横スクロールは本人が「醜い」と却下): 1通=縦に長い1枚のバブル(28KB まで)。1通目=要点(目次は廃止・残り使用量は警告時のみ)＋
-  マーケット(市況・予定・決算予定・決算サプライズ)。マーケットが要点の下に入らない日は独立した2通目になる。
-  以降=原則1ジャンル1通（新聞風にすっきり: 先頭に左寄せの色文字ジャンル名＋極細の横線1本。灰色札・「注目／その他の見出し」小見出し・20px四角バッジ・一覧の「評価する」と「›」は廃止）。
-  重要(`big`)=太字／通常(`small`)=細字の2段のみで、**`big` が0件のジャンルを強制的に `big` に上げない**。
-  通数が足りない日だけ隣のジャンルを1通にまとめ、それでも入らない分は通常記事を末尾から削って「ほか N 件は省略」。
-  ジャンルのニュースは要約を出さず見出し(幅36以内・maxLines 2)＋出典行だけで、タップで詳細(解説・AI解説・評価ボタン)を開く。1回の push は最大5通のまま。
+- **読むのは Web ページ、LINE は1通だけ**(2027-01-01 刷新。詳細を押すとグループの一番下に本文が出て、読むたびに上へ戻る必要があった):
+  `xnewsbot/page.py`＋`templates/page.html`・`page.js` が購読者ごとの HTML を作り kv(`page:<日付>:<枠>:<購読者id>`)に置く。Worker(`cloud/worker/src/page.ts`)は署名を確かめて返すだけで、見た目を持たない。
+  見出しを押すとその場で開閉し、トークには何も送らない。全件・市況・予定・決算を省略せず載せる(多い所は「ほか N」で開く)。決算サプライズは上昇=緑・下落=赤、市況は上=赤・下=青。
+  LINE(`line_client.digest_specs`)は要点5本と「全部読む」の1通。ページを作れない日は要点を文字で送る(配信は止めない)。
+  URL は LINE_CHANNEL_SECRET の署名つき(競合が入る人がいるので番号だけで開けない)。**ページの URL をログに出さない**。
+  `/n/home-<購読者id>-<署名>` はいつも最新の回へ移る入口(ホーム画面のアイコン・通知が開く)。その日のページからも行けるので、リンクを渡した相手は以後の回も読める。
+- **スマホ通知**(2027-01-01 追加, `xnewsbot/phone.py`・`cloud/worker/src/push.ts`): ホーム画面に追加して通知を許した端末へ知らせる。端末の登録は kv `push:<購読者id>:…`(Worker だけが書く)。
+  鍵は Worker secret `VAPID_PRIVATE_JWK`(`node scripts/make-vapid.mjs | npx wrangler secret put VAPID_PRIVATE_JWK`。**作り直さない**=全端末の登録が無効になる)。無い間は通知だけ使えない。
+- **LINE を止める時の順番**: 鍵を入れる → 端末で通知を登録する → `xnewsbot/config.py` の `line_delivery=False` と `cloud/worker/wrangler.jsonc` の `LINE_DELIVERY="off"` を一緒に変える。
+  先に止めると、知らせる手段が無いまま復旧の回が空回りする。
+- **Worker を変えた時は Worker を先にデプロイしてから master に入れる**(逆だと、届いた LINE からページが開けない)。
 - **今日のTips**(12-28 追加・12-29 に Codex へ拡張, `xnewsbot/feature_tip.py`・`ops/feature_tip_prompt.md`・`config/claude_features.toml`・`config/codex_features.toml`、genres.toml の `tip = true`):
   Claude か Codex の機能を毎日1つ、使い方と「知っておくべき重要度」(1〜10)つきで配信の最後に載せる。見出しは「今日のClaude Tips」「今日のCodex Tips」。全員に出る(選択肢には出さない)。
   公式の更新履歴(Claude は RSS、Codex は learn.chatgpt.com のページ→取れなければ GitHub の公開履歴)に使える新機能があればそれ、無ければ一覧75件から未紹介→紹介日の古い順(1週間以内の再掲なし)。
@@ -103,7 +108,7 @@ X(Twitter) 発ニュースを Claude Code でキュレーションし LINE Bot �
 - **オープンモデル**(12-29 追加, key=`オープンモデル`・常時ジャンル): 重みが公開された AI モデルを大小・有名無名を問わず1日5〜10件(3本柱の外)。本人「どんなものでもいいから、いろんなモデルの情報を知りたい」。
   12-08 に止めた `hf_models`(`xnewsbot/trends.py`)をこの欄だけで再開(実用AI には入れない)。66組織の新着＋急上昇。大きさ・ライセンス・日本語対応・元のモデルも渡す。
   他の組織のモデルの改造版は候補の6件まで(`HF_REMIX_MAX`)。初出の記録が3日以上古い時は記録なしと同じに扱う(`HF_SEEN_STALE_D`。止めていた間の分が一斉に新着になるのを防ぐ)。
-- AI解説(10-02): LINE の詳細のクイックリプライと Web のボタンから、ヘッドレス `claude --model sonnet`(WebSearch)で記事ごとに作る
+- AI解説(10-02): ニュースのページのボタン(できあがりはページに出す=通数0)と、過去の LINE のクイックリプライから、ヘッドレス `claude --model sonnet`(WebSearch)で記事ごとに作る
   (`xnewsbot/explain.py`、`ops/explain_prompt.md`)。作成後は押した人のトークへ push(1通×人数)。
 - **公開フィード**（11-05 追加, `scripts/publish_feed.py`）: 朝の配信後に全ジャンルを静的ファイルに書き出し、公開リポ
   `Tomato-1101/xnews-feed`（GitHub Pages）へ push するだけ。**公開先からは絶対に何も読まない**（本人の条件。pull/fetch を足さない）。
@@ -114,9 +119,7 @@ X(Twitter) 発ニュースを Claude Code でキュレーションし LINE Bot �
   ingest の前に Codex(`gpt-6.1-sol`・high・read-only・ツール無し)が全ジャンル横断で「除外・統合」を出し、curated を書き換える。
   組をまたぐ重複もここで消える。失敗・タイムアウト(900秒)・60%超の削除提案は未レビューのまま配信(fail-open)。
   結果はログに「Codex レビュー: N→M件」、明細は `~/Library/Logs/xnewsbot-review/<日付>_<slot>.json`。止めるには `XNEWS_REVIEW=0`。
-- **ニュースの評価**（10-30 追加・12-08 改訂, `xnewsbot/feedback.py`・DB `newsfeedback`）: LINE 一覧の「評価する」は廃止し、記事をタップした先の詳細返信（2通目の控えめな評価バブル。LINE の PC 版でも押せる。スマホはクイックリプライも）の「興味あり／興味なし」へ一本化
-  (postback `fb:<記事キー>:good|bad`。過去履歴の `rate:<記事キー>` も引き続き受信可。返事は reply=無料)。管理画面にも同じボタン。
-  グループ全員分をまとめて集計し、直近90日・各40件を raw の `preferences` でキュレーションに渡す(`ops/curate_prompt.md`)。
+- ニュースの評価(興味あり/なし)は 2027-01-01 に廃止(本人「いらない」)。表 `newsfeedback` だけ残す。過去に届いたボタンは押しても何も起きない。提案しない。
 - **配信は 1日1回・朝08:00 のみ**（2026-06-24 にコスト節約で夜21:00 スロットを停止）。夜スロットのコード/UIトグル
   (evening_enabled) は残してあり、`-deliver` plist の StartCalendarInterval に 20:45 dict を戻せば再開できる。
 - 配信時刻を変えるときは **plist の StartCalendarInterval（45分前）と `ops/deliver.sh` の MORNING_HHMM（定刻）の両方**を更新。

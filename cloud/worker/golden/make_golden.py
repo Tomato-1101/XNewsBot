@@ -120,8 +120,8 @@ out = {
     "page": {"secret": "test-secret", "sig": page._sig("test-secret", 1, date(2026, 11, 19), "morning"),
              "key": page.kv_key(1, date(2026, 11, 19), "morning"), "value": page.pack("<p>日本語😀のページ</p>"),
              "home_sig": page._mac("test-secret", "xnewsbot-home:v1:1"),
-             "notify_body": '{"title": "見出し", "body": "本文", "page": true}',
-             "notify_sig": page._mac("test-secret", 'xnewsbot-notify:v1:page:20261119:morning:1:{"title": "見出し", "body": "本文", "page": true}'),
+             "notify_body": '{"title": "見出し", "body": "本文", "kind": "news"}',
+             "notify_sig": page._mac("test-secret", 'xnewsbot-notify:v1:page:20261119:morning:1:{"title": "見出し", "body": "本文", "kind": "news"}'),
              "html": "<p>日本語😀のページ</p>"},
 }
 Path(__file__).with_name("golden.json").write_text(
