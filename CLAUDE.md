@@ -105,6 +105,10 @@ X(Twitter) 発ニュースを Claude Code でキュレーションし LINE Bot �
   Claude の新機能はほぼ毎日出るので、Claude が2日続いたら次は必ず Codex にする(`codex_turn`)。1日1個のまま増やさない(本人の選択)。
   `ops/deliver.sh` が収集の後に裏で作り(Claude sonnet、最大960秒)、`ingest --tip` で入れる。作れない日は一覧の説明だけの短い紹介になり、ニュースは止めない。
   記録は DB 横の `feature_tips.json`(クラウドは kv)。同じ push に入るので通数は増えない。
+- **Claude・ChatGPT 公式**(2027-01-02 追加, key=`公式`・常時ジャンル・`official = true`, `xnewsbot/official.py`・`ops/official_prompt.md`): Anthropic と OpenAI が公式に新しく出した物を、**選ばずに全部**載せる
+  (本人「全て把握しておきたい」「新しく出たものだけでいい」)。更新履歴(Claude・Claude Code・Claude API・ChatGPT・Codex)、記事・研究、サイトに増えたページ。キュレーションとレビューを通さず、今日の要点にも入れず、LINE の通数が足りない日も削らない。
+  サイトは全ページ一覧(sitemap)と「前に見た URL」の差で新着を出す(記録は DB 横の `official_state.json`、クラウドは kv `official_state`)。取れなかった取得元は欄の最後に名前を出し、次に取れた日に載せる。
+  `ops/deliver.sh` が収集の後に裏で作り(Claude sonnet、最大960秒)、`ingest --official` で入れる。日本語にできなかった物は公式の題のまま載せる。Claude Code の変更点は CHANGELOG.md から読む(公式 RSS は長い版で省かれる)。
 - **オープンモデル**(12-29 追加, key=`オープンモデル`・常時ジャンル): 重みが公開された AI モデルを大小・有名無名を問わず1日5〜10件(3本柱の外)。本人「どんなものでもいいから、いろんなモデルの情報を知りたい」。
   12-08 に止めた `hf_models`(`xnewsbot/trends.py`)をこの欄だけで再開(実用AI には入れない)。66組織の新着＋急上昇。大きさ・ライセンス・日本語対応・元のモデルも渡す。
   他の組織のモデルの改造版は候補の6件まで(`HF_REMIX_MAX`)。初出の記録が3日以上古い時は記録なしと同じに扱う(`HF_SEEN_STALE_D`。止めていた間の分が一斉に新着になるのを防ぐ)。

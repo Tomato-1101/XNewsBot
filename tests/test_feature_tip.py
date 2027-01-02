@@ -212,7 +212,7 @@ def test_codex_tip_heading_and_sources(session):
 def test_not_collected_but_always_displayed():
     assert genres.TIP_KEYS == [G] and G not in genres.SELECTABLE_KEYS
     assert G not in pipeline._with_always(["AI"]) and pipeline._with_always([]) == ["オープンモデル"]
-    assert genres.display_genres(["AI"]) == ["AI", "オープンモデル", G]
+    assert genres.display_genres(["AI"]) == ["AI", "オープンモデル", "公式", G]
 
 
 def _items(session, tip):

@@ -32,7 +32,7 @@
 #               ※いいね下限を満たさなくても表示回数が多い速報は採用します(config の collect_min_views_floor)。
 # - min_faves_en: 任意。英語クエリの最低いいね数(省略時は max(min_faves, 500))。
 # - selectable: 任意(既定 true)。false にするとオンボーディングの選択肢に出さず、
-#               全員に常時収集・常時配信する「常時ジャンル」になる(現在は「オープンモデル」と「今日のTips」)。
+#               全員に常時収集・常時配信する「常時ジャンル」になる(現在は「オープンモデル」「公式」「今日のTips」)。
 # - watch     : 任意(既定 false)。true にすると keywords・feeds 等を使わず、管理画面の「監視アカウント」に
 #               登録した X アカウントの全投稿(前回の取り込みから今回まで。引用・自分のスレッドの続きを含み、
 #               リポストと他人への返信は除く)を集める。
@@ -44,6 +44,8 @@
 # - empty_note: 任意。その日のニュースが0件のとき、1通目に「ジャンル名 + この文」を1行出す。
 # - context_file: 任意。XNEWS_PRIVATE_DIR の中のファイル名。中身をキュレーションに参考情報として渡す。
 #   ※XNEWS_PRIVATE_DIR に genres.toml があれば、同じ key のジャンルに語・アカウント・feeds 等を足す(公開しない設定用)。
+# - official  : 任意(既定 false)。true のジャンルは、Claude と ChatGPT の公式の新着を選ばずに全部載せる(xnewsbot/official.py)。
+#               キュレーションとレビューを通らず、今日の要点にも入れない。通数が足りない日も削らない。
 # - tip       : 任意(既定 false)。true のジャンルはニュースを集めず、「今日のClaude Tips」か「今日のCodex Tips」を1件だけ載せる
 #               (xnewsbot/feature_tip.py。紹介する機能の一覧は config/claude_features.toml と codex_features.toml)。今日の要点には入れない。
 # - note      : 任意のメモ(動作には影響しません)。
@@ -315,6 +317,14 @@ key = "監視アカウント"
 label = "監視アカウント"
 watch = true
 note = "管理画面で登録した X アカウント(例: @ClaudeDevs)の、前回の取り込みから今回までの全投稿。要約はキュレーションが行う。"
+
+[[genre]]
+key = "公式"
+label = "Claude・ChatGPT 公式"
+selectable = false
+official = true
+empty_note = "新しい発表なし"
+note = "Anthropic と OpenAI が公式に新しく出した物(更新履歴・記事・研究・サイトに増えたページ)を、選ばずに全部載せる(2027-01-02 追加)。取得元は xnewsbot/official.py の SOURCES。3本柱の件数には数えない。"
 
 [[genre]]
 key = "今日のTips"

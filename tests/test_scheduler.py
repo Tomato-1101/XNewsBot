@@ -84,13 +84,13 @@ def test_missing_genres(session):
 
 def test_missing_for_delivery_includes_always_genres(session, monkeypatch):
     """揃い判定は購読ジャンル+常時ジャンルで行う(常時ジャンルが欠けたまま配信しない)。
-    今の常時ジャンルは「オープンモデル」と「今日のTips」。0件の日・作れなかった日も空で取り込むので揃う。"""
+    今の常時ジャンルは「オープンモデル」「公式」「今日のTips」。0件の日・作れなかった日も空で取り込むので揃う。"""
     from xnewsbot import genres
 
     sub = _onboarded()
     digest.ingest_curated(session, "AI", D, "morning", [], [])
-    assert genres.ALWAYS_KEYS == ["オープンモデル", "今日のTips"]
-    assert scheduler.missing_for_delivery(session, sub, D, "morning") == ["オープンモデル", "今日のTips"]
+    assert genres.ALWAYS_KEYS == ["オープンモデル", "公式", "今日のTips"]
+    assert scheduler.missing_for_delivery(session, sub, D, "morning") == ["オープンモデル", "公式", "今日のTips"]
     for g in genres.ALWAYS_KEYS:
         digest.ingest_curated(session, g, D, "morning", [], [])
     assert scheduler.missing_for_delivery(session, sub, D, "morning") == []
