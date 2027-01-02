@@ -23,7 +23,7 @@ from . import digest, page
 from . import line_client as lc
 from .config import Settings, get_settings
 from .db import get_session
-from .genres import ENABLED_KEYS, TIP_KEYS, display_genres, resolve_enabled_genres
+from .genres import ENABLED_KEYS, SIDE_KEYS, display_genres, resolve_enabled_genres
 from .models import SLOTS, Subscriber
 
 # 「今すぐ配信」で起動するリアルタイム配信スクリプト(収集→Claudeキュレーション→送信)
@@ -46,7 +46,7 @@ def slot_for_now(now_local: datetime) -> str:
 
 def missing_for_delivery(session: Session, sub: Subscriber, local_date, slot: str) -> list[str]:
     """配信前の揃い判定。実際に配信するのは購読ジャンル+常時ジャンル(selectable=false。
-    現在は「オープンモデル」と「今日のTips」)なので、判定も同じ集合で行う
+    現在は「オープンモデル」「公式」「今日のTips」)なので、判定も同じ集合で行う
     (購読分だけ見ると常時ジャンルが欠けたまま配信されてしまう)。"""
     return digest.missing_genres(session, display_genres(sub.enabled_genres), local_date, slot)
 
@@ -76,8 +76,8 @@ def due_subscribers(session: Session, now_provider=_now_in) -> list[tuple[Subscr
 
 
 def has_any_news(session: Session, local_date: date, slot: str) -> bool:
-    """当日・当スロットのニュースがどれかのジャンルに1件でもあるか(今日のTipsは数えない)。無ければ収集の失敗とみなす。"""
-    keys = [g for g in ENABLED_KEYS if g not in TIP_KEYS]
+    """当日・当スロットのニュースがどれかのジャンルに1件でもあるか(公式の新着と今日のTipsは数えない)。無ければ収集の失敗とみなす。"""
+    keys = [g for g in ENABLED_KEYS if g not in SIDE_KEYS]
     return any(digest.assemble_for_genres(session, keys, local_date, slot).values())
 
 
@@ -109,7 +109,7 @@ def deliver_to_subscriber(
     )
     if skip_if_empty and not any(grouped.values()):
         return []
-    # 収集に失敗した日に、今日のTipsだけを送って「配信済み」にしない
+    # 収集に失敗した日に、公式の新着や今日のTipsだけを送って「配信済み」にしない
     if skip_if_empty and not has_any_news(session, local_date, slot):
         return []
     # 今日のダイジェストはあるが0件だったジャンル(empty_note のあるものは1通目に「新しい動きなし」等を1行出す)

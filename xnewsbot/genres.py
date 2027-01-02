@@ -148,6 +148,7 @@ def _load() -> dict[str, dict]:
             # true=公開フィードに載せず、配信前レビューで除外・統合せず、今日の要点にも入れない
             "private": bool(g.get("private", False)),
             "tip": bool(g.get("tip", False)),  # true=ニュースを集めず「今日のTips」を載せるジャンル
+            "official": bool(g.get("official", False)),  # true=公式の新着を選ばずに全部載せるジャンル(official.py)
             "dedupe_days": int(g["dedupe_days"]) if g.get("dedupe_days") is not None else None,
             "weekly_recap": _weekday(key, g.get("weekly_recap")),
             "empty_note": str(g.get("empty_note") or ""),
@@ -172,12 +173,16 @@ GENRE_KEYS: list[str] = list(GENRES.keys())
 ENABLED_KEYS: list[str] = [k for k in GENRE_KEYS if GENRES[k]["enabled"]]
 # オンボーディングで選べるジャンル(enabled=true かつ selectable=true)
 SELECTABLE_KEYS: list[str] = [k for k in ENABLED_KEYS if GENRES[k]["selectable"]]
-# 全員に常時配信する常時ジャンル(enabled=true かつ selectable=false。現在は「オープンモデル」と「今日のTips」)
+# 全員に常時配信する常時ジャンル(enabled=true かつ selectable=false。現在は「オープンモデル」「公式」「今日のTips」)
 ALWAYS_KEYS: list[str] = [k for k in ENABLED_KEYS if not GENRES[k]["selectable"]]
 # 監視アカウントの全投稿を集めるジャンル(enabled=true かつ watch=true)
 WATCH_KEYS: list[str] = [k for k in ENABLED_KEYS if GENRES[k]["watch"]]
 # 「今日のTips」を載せるジャンル(enabled=true かつ tip=true)。収集・キュレーションの対象にしない
 TIP_KEYS: list[str] = [k for k in ENABLED_KEYS if GENRES[k]["tip"]]
+# Claude と ChatGPT の公式の新着を全部載せるジャンル(enabled=true かつ official=true)
+OFFICIAL_KEYS: list[str] = [k for k in ENABLED_KEYS if GENRES[k]["official"]]
+# ニュースの収集・キュレーションとは別に作るジャンル。今日の要点に入れず、「ニュースが集まったか」の判定にも数えない
+SIDE_KEYS: list[str] = TIP_KEYS + OFFICIAL_KEYS
 # 公開しないジャンル(private=true。停止中も含めて非公開扱い)
 PRIVATE_KEYS: list[str] = [k for k in GENRE_KEYS if GENRES[k]["private"]]
 # 統合済みジャンル -> 統合先キー(例: 暗号資産 -> 株, ロボティクス -> テクノロジー)

@@ -22,7 +22,7 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import xclient
-from .genres import (ALWAYS_KEYS, GENRES, PRIVATE_KEYS, SELECTABLE_KEYS, TIP_KEYS, canonical_genre,
+from .genres import (ALWAYS_KEYS, GENRES, OFFICIAL_KEYS, PRIVATE_KEYS, SELECTABLE_KEYS, SIDE_KEYS, TIP_KEYS, canonical_genre,
                      empty_note, resolve_enabled_genres)
 from .models import SLOT_LABEL, NewsItem, Subscriber
 
@@ -120,6 +120,7 @@ def settings_summary_text(sub: Subscriber) -> str:
 GENRE_COLORS = {"AI": "#4F46E5", "株": "#0F766E", "テクノロジー": "#0369A1",
                 "暗号資産": "#B45309", "ロボティクス": "#6D28D9", "競合": "#BE123C",
                 "ミーム": "#A21CAF", "スタートアップ": "#B45309", "健康": "#15803D", "オープンモデル": "#0E7490",
+                "公式": "#9D174D",
                 "今日のTips": "#B4532A"}
 OTHER_COLOR = "#475569"   # 上記以外のジャンル
 TITLE_COLOR = "#111111"
@@ -133,8 +134,8 @@ DOWN_COLOR = "#1565C0"
 SURPRISE_UP_COLOR = "#15803D"
 SURPRISE_DOWN_COLOR = "#B91C1C"
 POINTS_MAX = 5
-# 今日の要点に入れないジャンル(genres.toml の private=true=競合など、tip=true=今日のTips)
-POINTS_EXCLUDE = set(PRIVATE_KEYS) | set(TIP_KEYS)
+# 今日の要点に入れないジャンル(genres.toml の private=true=競合など、official=true=公式の新着、tip=true=今日のTips)
+POINTS_EXCLUDE = set(PRIVATE_KEYS) | set(SIDE_KEYS)
 SCHEDULE_MAX = 12        # 今日の予定の最大行数
 # 注目決算・決算サプライズの1国あたりの最大行数(マーケットのカードを PC で縦に長くしすぎないため)
 EARNINGS_MAX_PER_COUNTRY = 8
@@ -966,7 +967,8 @@ def _genre_carousels(grouped: dict[str, list[NewsItem]], digest_date, slot, page
     記事単位で続けて詰める(flow)。見出しを削るのはそれでも入らないときだけ。"""
     units = {g: _genre_units(items) for g, items in grouped.items() if items}
     totals = {g: len(grouped[g]) for g in units}
-    remaining = {g: sum(1 for t, _ in us if t == "normal") for g, us in units.items()}
+    # 公式の新着は「全部載せる」欄なので削らない
+    remaining = {g: 0 if g in OFFICIAL_KEYS else sum(1 for t, _ in us if t == "normal") for g, us in units.items()}
     order: list[str] = []   # 削る順(ジャンル名を1件ずつ)
     while any(remaining.values()):
         g = max(reversed(list(remaining)), key=lambda k: remaining[k])  # 同数なら後ろのジャンルから

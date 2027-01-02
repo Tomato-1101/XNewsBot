@@ -109,7 +109,7 @@ def _claude_changelog() -> list[dict]:
     return []
 
 
-def parse_codex_changelog(html: str) -> list[dict]:
+def parse_codex_changelog(html: str, text_max: int = 1500) -> list[dict]:
     """Codex の更新履歴ページ → 項目。1件が <li id=… data-products="codex …"> で、日付は <time>、題は最初の見出しにある。
     ページが数MBと大きく記事を書く Claude が読み切れないので、本文の冒頭も text に入れて渡す。"""
     marks = list(re.finditer(r'<li id="([^"]+)"([^>]*\bdata-products="[^"]*\bcodex\b[^>]*)>', html))
@@ -127,12 +127,12 @@ def parse_codex_changelog(html: str) -> list[dict]:
         release = re.search(r'data-release-url="(https://[^"]+)"', m.group(2))
         url = release.group(1) if release else f"{CODEX_CHANGELOG}#{m.group(1)}"
         out.setdefault(url, {"title": newsfeeds.strip_html(head.group(1)), "url": url, "published": published,
-                             "text": newsfeeds.strip_html(block[head.end():], limit=1500)})
+                             "text": newsfeeds.strip_html(block[head.end():], limit=text_max)})
     return list(out.values())
 
 
-def _codex_changelog() -> list[dict]:
-    if items := parse_codex_changelog((newsfeeds._get(CODEX_CHANGELOG) or b"").decode("utf-8", "replace")):
+def _codex_changelog(text_max: int = 1500) -> list[dict]:
+    if items := parse_codex_changelog((newsfeeds._get(CODEX_CHANGELOG) or b"").decode("utf-8", "replace"), text_max):
         return items
     print(f"  Tips: 更新履歴を取れません ({CODEX_CHANGELOG})", file=sys.stderr)
     # 正式版だけ(試し版は「0.181.0-alpha.3」のように - が入る)

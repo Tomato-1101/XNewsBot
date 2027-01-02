@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlmodel import select  # noqa: E402
 
 from xnewsbot import digest, newsfeeds, xclient  # noqa: E402
-from xnewsbot import articles, feature_tip, market, page, schedule, trends, watch  # noqa: E402
+from xnewsbot import articles, feature_tip, market, official, page, schedule, trends, watch  # noqa: E402
 from xnewsbot import line_client as lc  # noqa: E402
 from xnewsbot.config import get_settings  # noqa: E402
 from xnewsbot.curator import parse_curated  # noqa: E402
@@ -46,7 +46,7 @@ from xnewsbot.genres import (ALWAYS_KEYS, ENABLED_KEYS, GENRE_KEYS, is_valid_gen
                              keywords, merged_sources, resolve_enabled_genres)
 from xnewsbot.genres import (feeds, gn_queries_en, gn_queries_ja, keywords_en, news_max,  # noqa: E402
                              trend_sources, x_queries)
-from xnewsbot.genres import TIP_KEYS, context_text, dedupe_days, display_genres, is_recap_day  # noqa: E402
+from xnewsbot.genres import OFFICIAL_KEYS, SIDE_KEYS, TIP_KEYS, context_text, dedupe_days, display_genres, is_recap_day  # noqa: E402
 from xnewsbot.models import SLOTS, Subscriber  # noqa: E402
 from xnewsbot.models import DeliveryAlert, GenreDigest, NewsItem  # noqa: E402
 from xnewsbot.scheduler import deliver_to_subscriber, has_any_news, slot_for_now  # noqa: E402
@@ -594,9 +594,9 @@ def _user_genres(settings, line_user_id: str) -> list[str]:
 
 def _with_always(genres: list[str]) -> list[str]:
     """常時ジャンル(genres.toml の selectable=false)を必ず含めた、収集するジャンルの表示順のリストにする。
-    「今日のTips」(tip=true)は集める物が無いので入れない(scripts/feature_tip.py が別に作る)。"""
+    「公式」(official=true)と「今日のTips」(tip=true)は入れない(scripts/official.py・feature_tip.py が別に作る)。"""
     chosen = set(genres) | set(ALWAYS_KEYS)
-    return [g for g in ENABLED_KEYS if g in chosen and g not in TIP_KEYS]
+    return [g for g in ENABLED_KEYS if g in chosen and g not in SIDE_KEYS]
 
 
 def cmd_collect(args) -> None:
@@ -768,6 +768,16 @@ def cmd_ingest(args) -> None:
         except Exception as e:  # 紹介の不具合でニュースを止めない
             print(f"  Tips: 紹介を読めず、なしで続行 ({e!r})", file=sys.stderr)
             tip = None
+    # Claude と ChatGPT の公式の新着。作れなかった日は記録を進めない(翌日に出る)。
+    # 「新しい発表なし」と見分けられるよう、作れなかったことを1件として出す(同じ日に作れた分があれば残す)
+    news, news_items, news_sources = None, *official.as_curated(official.FAILED, "")
+    if getattr(args, "official", None):
+        try:
+            news = json.loads(Path(args.official).read_text(encoding="utf-8"))
+            news_items, news_sources = official.as_curated(news, "")
+        except Exception as e:
+            print(f"  公式: 新着を読めず、なしで続行 ({e!r})", file=sys.stderr)
+            news, news_items, news_sources = None, *official.as_curated(official.FAILED, "")
     # 配信前レビュー(scripts/review_digest.py)が全件外したジャンル。収集失敗の空とは違い「空で確定」
     emptied = set(curated.get("review_emptied") or [])
 
@@ -788,6 +798,11 @@ def cmd_ingest(args) -> None:
             else:
                 note = ""
             print(f"  {genre}: {len(stored)} 件 (大{n_big}){note}", file=sys.stderr)
+        for genre in OFFICIAL_KEYS:
+            if news is None and digest.get_genre_digest(session, genre, local_date, slot):
+                continue
+            digest.ingest_curated(session, genre, local_date, slot, parse_curated(news_items), news_sources, commit=False)
+            print(f"  {genre}: {'作れず' if news is None else f'{len(news_items)} 件'}", file=sys.stderr)
         for genre in TIP_KEYS:
             digest.ingest_curated(session, genre, local_date, slot, parse_curated(tip_items), tip_sources, commit=False)
             print(f"  {genre}: {tip['title'] if tip else '今日の紹介なし'}", file=sys.stderr)
@@ -802,11 +817,25 @@ def cmd_ingest(args) -> None:
             feature_tip.save_state(tip, local_date)
         except Exception as e:  # 記録できなくても配信は続ける(翌日に同じ機能が出うるだけ)
             print(f"  Tips: 紹介の記録を保存できず続行 ({e})", file=sys.stderr)
+    if news is not None and _news_already_sent(local_date) and official.load_state()["date"] != local_date.isoformat():
+        # 朝は公式の欄だけ落ちたまま配信済み。ここ(昼の「今すぐ」など)で見た扱いにすると、グループに一度も届かない
+        print("  公式: 今日の配信の後なので見た記録を進めない(翌朝にも載せる)", file=sys.stderr)
+    elif news is not None:
+        try:
+            official.save_state(news, local_date)
+        except Exception as e:  # 記録できなくても配信は続ける(翌日に同じ物がもう一度出るだけ)
+            print(f"  公式: 見た記録を保存できず続行 ({e})", file=sys.stderr)
     if curated.get("curation_route") != "original":
         _advance_watch_state(raw, cur_genres, local_date)
     print(f"ingest 完了 ({local_date} / {slot}, 市況 {len(raw.get('market') or [])} 件, "
           f"予定 {len(raw.get('schedule') or [])} 件, "
           f"サプライズ {len(raw.get('earnings_surprises') or [])} 件)", file=sys.stderr)
+
+
+def _news_already_sent(local_date: date) -> bool:
+    """今日の定時配信を受け取った購読者がいるか。"""
+    with get_session() as session:
+        return any(s.last_on(slot) == local_date for s in session.exec(select(Subscriber)).all() for slot in SLOTS)
 
 
 def _advance_watch_state(raw: dict, cur_genres: dict, local_date: date) -> None:
@@ -1125,6 +1154,7 @@ def main() -> None:
     pi.add_argument("--raw", required=True, help="collect が出した raw JSON")
     pi.add_argument("--curated", required=True, help="Claude Code が書いた curated JSON")
     pi.add_argument("--tip", help="今日のTipsの JSON(scripts/feature_tip.py が書いた物)")
+    pi.add_argument("--official", help="公式の新着の JSON(scripts/official.py が書いた物)")
     pi.add_argument("--date", help="YYYY-MM-DD(省略時は raw の date)")
     pi.add_argument("--slot", choices=SLOTS, help="省略時は raw の slot")
 

@@ -82,9 +82,9 @@ def test_disabled_and_merged_genres_resolution():
     assert genres.GENRES["テクノロジー"]["label"] == "テック・ロボ"
     # 既存 D1 の購読者設定をそのまま渡しても3本柱順＋競合＋監視に解決される
     legacy = ["AI", "株", "暗号資産", "テクノロジー", "ロボティクス", "競合", "ビジネス", "監視アカウント"]
-    assert genres.display_genres(legacy) == ["株", "AI", "テクノロジー", "オープンモデル", "競合", "監視アカウント"] + genres.TIP_KEYS
+    assert genres.display_genres(legacy) == ["株", "AI", "テクノロジー", "オープンモデル", "競合", "監視アカウント"] + ["公式"] + genres.TIP_KEYS
     # 旧キーだけ購読していた人でも統合先を受け取れる
-    assert genres.display_genres(["暗号資産", "ロボティクス"]) == ["株", "テクノロジー", "オープンモデル"] + genres.TIP_KEYS
+    assert genres.display_genres(["暗号資産", "ロボティクス"]) == ["株", "テクノロジー", "オープンモデル"] + ["公式"] + genres.TIP_KEYS
     assert genres.display_genres(["ビジネス"]) == genres.ALWAYS_KEYS
     assert genres.merged_sources("株") == ["株", "暗号資産"]
     assert genres.merged_sources("テクノロジー") == ["テクノロジー", "ロボティクス"]
@@ -135,7 +135,7 @@ def test_startup_shipbuilding_genre():
     X が使えない日でも成り立つよう、造船は Google ニュースの別枠で必ず検索する。"""
     g = "スタートアップ"
     assert genres.GENRES[g]["label"] == "スタートアップ・造船"
-    assert genres.display_genres(["競合", g, "テクノロジー"]) == ["テクノロジー", g, "オープンモデル", "競合"] + genres.TIP_KEYS
+    assert genres.display_genres(["競合", g, "テクノロジー"]) == ["テクノロジー", g, "オープンモデル", "競合"] + ["公式"] + genres.TIP_KEYS
     assert g in genres.SELECTABLE_KEYS
     assert not genres.is_public_pillar(g) and not genres.is_private(g)
     assert genres.dedupe_days(g) == 14
@@ -151,7 +151,7 @@ def test_healthcare_genre():
     assert not genres.is_public_pillar("健康") and not genres.is_private("健康")
     assert genres.dedupe_days("健康") == 14
     assert genres.display_genres(["ミーム", "競合", "健康", "スタートアップ", "監視アカウント"]) == [
-        "スタートアップ", "健康", "オープンモデル", "競合", "監視アカウント"] + genres.TIP_KEYS
+        "スタートアップ", "健康", "オープンモデル", "競合", "監視アカウント"] + ["公式"] + genres.TIP_KEYS
     # 一般語は健康法・商品紹介ばかり拾うので入れない
     assert not {"健康", "睡眠", "ダイエット", "栄養"} & set(genres.keywords("健康"))
     assert genres.gn_queries_ja("健康") and genres.keywords_en("健康") and genres.feeds("健康")

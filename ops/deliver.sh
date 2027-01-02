@@ -147,6 +147,7 @@ $reason}
   [ "$OWN_LOCK" = 1 ] && rm -rf "$LOCK_DIR"
   # 裏の紹介文作り。timeout は子に止める合図を渡すので、包んでいるシェルより先に止める
   [ -n "${TIP_PID:-}" ] && { pkill -P "$TIP_PID"; kill "$TIP_PID"; } 2>/dev/null
+  [ -n "${OFFICIAL_PID:-}" ] && { pkill -P "$OFFICIAL_PID"; kill "$OFFICIAL_PID"; } 2>/dev/null
   [ -n "${CLAUDE_CWD:-}" ] && rm -rf "$CLAUDE_CWD"
   [ -n "${CLAUDE_OUT:-}" ] && rm -f "$CLAUDE_OUT"
   [ -n "${REASON_FILE:-}" ] && rm -f "$REASON_FILE"
@@ -273,6 +274,11 @@ TIP="${RAW%_raw.json}_tip.json"
 rm -f "$TIP"
 run_with_timeout 960 "$PY" scripts/feature_tip.py --raw "$RAW" --out "$TIP" >> "$LOG" 2>&1 &
 TIP_PID=$!
+# 1.6) Claude と ChatGPT の公式の新着も、同じ理由で並行して作る(選ばずに全部載せる欄なので記事選びを通さない)。
+OFFICIAL="${RAW%_raw.json}_official.json"
+rm -f "$OFFICIAL"
+run_with_timeout 960 "$PY" scripts/official.py --raw "$RAW" --out "$OFFICIAL" >> "$LOG" 2>&1 &
+OFFICIAL_PID=$!
 
 # 2) キュレーション(ヘッドレス Claude Code, Read/Write のみ)
 # raw が大きいと1セッションでは読み終えた時点で文脈があふれ自動圧縮が走り、品質が落ちる(489KB で実測)。
@@ -432,8 +438,11 @@ fi
 LAST_FAIL="ニュースのDB取り込み失敗"
 wait "$TIP_PID" || log "今日のTipsを作れず、紹介なしで配信(終了コード $?)"
 TIP_PID=""
+wait "$OFFICIAL_PID" || log "公式の新着を作れず、なしで配信(終了コード $?。翌日に出る)"
+OFFICIAL_PID=""
+OFFICIAL_OPT=""; [ -s "$OFFICIAL" ] && OFFICIAL_OPT="--official $OFFICIAL"
 TIP_OPT=""; [ -s "$TIP" ] && TIP_OPT="--tip $TIP"   # パスに空白は入らない(DATE_OPT と同じ理由で文字列展開)
-if ! "$PY" scripts/pipeline.py ingest --raw "$RAW" --curated "$CUR" $TIP_OPT >> "$LOG" 2>&1; then
+if ! "$PY" scripts/pipeline.py ingest --raw "$RAW" --curated "$CUR" $TIP_OPT $OFFICIAL_OPT >> "$LOG" 2>&1; then
   log "ingest に失敗"; exit 1
 fi
 
