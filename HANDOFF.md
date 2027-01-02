@@ -4,7 +4,7 @@
 
 ## Claude・ChatGPT 公式（2027-01-02）
 - 目的: 本人依頼「公式から出してる記事とか、ホームページに新しく増えた内容なら全て把握しておきたい」「アンソロピックから出た更新全て…全部入れるように。新しく出たものだけでいいから」。
-- 現状: ブランチ `claude/official-news-179889259812928` に実装済み。本番には未反映（master に入れるのは本人の OK の後。Worker の再デプロイは不要）。
+- 現状: 2027-01-02 に本人の OK で master へ反映（PR #4）。初回は 1/3 朝8時の配信（Worker の再デプロイは不要）。
 - 次: 反映後の最初の朝の Actions のログで「公式:」の行を見る。クラウドから取れるか未確認の取得元は、anthropic.com と claude.com の一覧・support.claude.com・code.claude.com・platform.claude.com・claude.dev・alignment.anthropic.com・transformer-circuits.pub・openai.com/products/release-notes/rss.xml
   （開発環境は claude.dev から後ろに出られない）。「取れなかった取得元」に毎日出る物は、予備の写しを足すか外す。初日は直近3日の日付つきの物だけが出て、残りは見た扱いになる。
 
